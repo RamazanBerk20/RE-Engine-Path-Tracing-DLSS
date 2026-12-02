@@ -125,6 +125,10 @@ HRESULT STDMETHODCALLTYPE create_command_queue_hook(ID3D12Device* device, const 
 // The caller's address says nothing here: REFramework hooks the same factory function and calls through.
 bool wants_streamline_swapchain(IUnknown* queue, HWND hwnd) {
     if (g_inside_streamline || g_proxy_device == nullptr || queue == nullptr || hwnd == nullptr || hwnd == GetDesktopWindow()) {
+        if (!g_inside_streamline) {
+            spdlog::info("[Streamline] Swapchain left alone (device {}, queue {}, window {})", (void*)g_proxy_device, (void*)queue, (void*)hwnd);
+        }
+
         return false;
     }
 
@@ -137,7 +141,9 @@ bool wants_streamline_swapchain(IUnknown* queue, HWND hwnd) {
     }
 
     Microsoft::WRL::ComPtr<ID3D12CommandQueue> d3d12_queue{};
-    return SUCCEEDED(queue->QueryInterface(IID_PPV_ARGS(&d3d12_queue)));
+    const auto is_d3d12 = SUCCEEDED(queue->QueryInterface(IID_PPV_ARGS(&d3d12_queue)));
+    spdlog::info("[Streamline] Swapchain for window class '{}': {}", window_class, is_d3d12 ? "Direct3D 12" : "not Direct3D 12");
+    return is_d3d12;
 }
 
 // Streamline's wrapper around the factory the game is calling. The wrapper holds the factory's reference.
@@ -351,6 +357,9 @@ void hook_create_device() {
     });
 }
 
+// Not inside the template below: each of its instances would get a flag of its own and hook the vtable again.
+std::once_flag g_factory_vtable_once{};
+
 template <size_t N, typename... Args> HRESULT WINAPI create_factory_hook(Args... args) {
     // Factories are created before devices, outside of DllMain: the place to get ready for the device.
     hook_create_device();
@@ -359,8 +368,7 @@ template <size_t N, typename... Args> HRESULT WINAPI create_factory_hook(Args...
     const auto factory = std::get<sizeof...(Args) - 1>(std::tie(args...));
 
     if (SUCCEEDED(result) && factory != nullptr && *factory != nullptr) {
-        static std::once_flag once{};
-        std::call_once(once, [&] {
+        std::call_once(g_factory_vtable_once, [&] {
             // Every factory shares this vtable.
             const auto vtable = *(void***)*factory;
             g_create_swapchain_hook = std::make_unique<PointerHook>(&vtable[10], (void*)&create_swapchain_hook);
