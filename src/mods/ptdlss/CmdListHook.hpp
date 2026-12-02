@@ -13,17 +13,29 @@ namespace ptdlss {
 // shows up we are at the right point of the frame and both textures are in a known state:
 // src is COPY_SOURCE, dst is COPY_DEST.
 //
-// The callback runs before the copy is recorded. It may use compute work only: afterwards the descriptor
+// A marker's callback runs in place of the copy. It may use compute work only: afterwards the descriptor
 // heaps, pipeline state, compute root signature and compute root arguments the engine had set are put back.
-// shortcut: graphics root state is not tracked or restored, add it if the callback ever needs to draw.
+// shortcut: graphics root state is not tracked or restored, add it if a callback ever needs to draw.
 class CmdListHook {
 public:
     using Callback = std::function<void(ID3D12GraphicsCommandList* list)>;
 
+    struct Marker {
+        ID3D12Resource* dst{};
+        ID3D12Resource* src{};
+        // Empty for a marker that only exists to make the engine put src and dst into the copy states.
+        Callback callback{};
+    };
+
     // Hooks the command list vtable shared by all lists of the device. Safe to call repeatedly.
     static bool install(ID3D12Device* device);
 
-    // Only one marker at a time; a null dst clears it. The callback is called on an engine render thread.
-    static void set_marker(ID3D12Resource* dst, ID3D12Resource* src, Callback callback);
+    // A placeholder texture of ours that markers copy from or into. Copies touching it are never recorded,
+    // so it only needs to exist, at any size.
+    static void add_placeholder(ID3D12Resource* resource);
+
+    // Markers are matched in the order they were pushed (frames are recorded in order).
+    // One side of every marker must be a placeholder.
+    static void push(Marker marker);
 };
 } // namespace ptdlss

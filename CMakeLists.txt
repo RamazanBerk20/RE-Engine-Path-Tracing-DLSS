@@ -1685,6 +1685,12 @@ if(REF_BUILD_FRAMEWORK AND CMAKE_SIZEOF_VOID_P EQUAL 8) # build-framework
 		"src/mods/bindings/Sdk.hpp"
 		"src/mods/ptdlss/CmdListHook.cpp"
 		"src/mods/ptdlss/CmdListHook.hpp"
+		"src/mods/ptdlss/NativeStage.cpp"
+		"src/mods/ptdlss/NativeStage.hpp"
+		"src/mods/ptdlss/Streamline.cpp"
+		"src/mods/ptdlss/Streamline.hpp"
+		"src/mods/ptdlss/Upscaler.cpp"
+		"src/mods/ptdlss/Upscaler.hpp"
 		"src/mods/spritefonts/Roboto.spritefont.h"
 		"src/mods/tools/ChainViewer.cpp"
 		"src/mods/tools/ChainViewer.hpp"
@@ -1765,10 +1771,12 @@ if(REF_BUILD_FRAMEWORK AND CMAKE_SIZEOF_VOID_P EQUAL 8) # build-framework
 		"src/"
 		"include/"
 		"${OPENXR_SOURCE_DIR}/src"
+		"dependencies/streamline/include"
 	)
 
 	target_link_directories(REFramework PUBLIC
 		"dependencies/openvr/lib/win64/"
+		"dependencies/streamline/lib/x64/"
 	)
 
 	target_link_libraries(REFramework PUBLIC
@@ -1792,13 +1800,14 @@ if(REF_BUILD_FRAMEWORK AND CMAKE_SIZEOF_VOID_P EQUAL 8) # build-framework
 		DirectXTK
 		DirectXTK12
 		pdperfmod
+		sl.interposer
 	)
 
 	set_target_properties(REFramework PROPERTIES
 		OUTPUT_NAME
 			dinput8
 		LINK_FLAGS
-			"/DELAYLOAD:openvr_api.dll /DELAYLOAD:openxr_loader.dll /DELAYLOAD:PDPerfPlugin.dll /DELAYLOAD:d3d11.dll /DELAYLOAD:d3d12.dll /DELAYLOAD:D3DCOMPILER_47.dll"
+			"/DELAYLOAD:openvr_api.dll /DELAYLOAD:openxr_loader.dll /DELAYLOAD:PDPerfPlugin.dll /DELAYLOAD:sl.interposer.dll /DELAYLOAD:d3d11.dll /DELAYLOAD:d3d12.dll /DELAYLOAD:D3DCOMPILER_47.dll"
 		RUNTIME_OUTPUT_DIRECTORY_RELEASE
 			"${CMAKE_BINARY_DIR}/bin/REFramework"
 		RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO

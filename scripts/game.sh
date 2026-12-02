@@ -30,8 +30,9 @@ case "$1" in
   deploy)
     [ -z "$(pid)" ] || { echo "error: $EXE is running" >&2; exit 1; }
     cp -f "$ROOT/build/bin/REFramework/dinput8.dll" "$GAME/" || exit 1
-    # Runtime DLLs (Streamline, DLSS models) live next to the build output when present.
-    if [ -d "$ROOT/build/bin/REFramework/reframework" ]; then cp -rf "$ROOT/build/bin/REFramework/reframework" "$GAME/"; fi
+    # Streamline and the DLSS models (scripts/fetch-streamline.sh); only copied when changed.
+    mkdir -p "$GAME/reframework/streamline"
+    cp -u "$ROOT"/dependencies/streamline/bin/*.dll "$GAME/reframework/streamline/" || exit 1
     # Wine loads its builtin dinput8 unless told otherwise.
     if ! grep -q '^"\*\?dinput8"="native' "$PFX/user.reg"; then
       python3 -I - "$PFX/user.reg" <<'EOF'

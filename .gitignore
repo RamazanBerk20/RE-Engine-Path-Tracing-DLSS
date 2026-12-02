@@ -18,3 +18,6 @@ csharp-api/test/Test/bin
 csharp-api/test/Test/obj
 csharp-api/build/
 
+
+# Streamline runtime DLLs, fetched by scripts/fetch-streamline.sh
+dependencies/streamline/bin/

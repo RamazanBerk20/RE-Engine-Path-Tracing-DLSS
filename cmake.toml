@@ -266,8 +266,8 @@ condition = "build-framework"
 type = "shared"
 sources = ["src/**.cpp", "src/**.c"]
 headers = ["src/**.hpp", "src/**.h"]
-include-directories = ["shared/", "src/", "include/", "${OPENXR_SOURCE_DIR}/src"]
-link-directories = ["dependencies/openvr/lib/win64/"]
+include-directories = ["shared/", "src/", "include/", "${OPENXR_SOURCE_DIR}/src", "dependencies/streamline/include"]
+link-directories = ["dependencies/openvr/lib/win64/", "dependencies/streamline/lib/x64/"]
 compile-options = ["/GS-", "/bigobj", "/EHa"]
 compile-features = ["cxx_std_23"]
 compile-definitions = ["REFRAMEWORK_UNIVERSAL", "REFRAMEWORK_EXPORTS", "CIMGUI_VARGS0"]
@@ -292,7 +292,8 @@ link-libraries = [
     "delayimp",
     "DirectXTK",
     "DirectXTK12",
-    "pdperfmod"
+    "pdperfmod",
+    "sl.interposer"
 ]
 cmake-before="""
 # One define per argument: a multi-line quoted list leaks tabs/newlines into build.ninja.
@@ -328,7 +329,7 @@ endif()
 
 [target.REFramework.properties]
 OUTPUT_NAME = "dinput8"
-LINK_FLAGS = "/DELAYLOAD:openvr_api.dll /DELAYLOAD:openxr_loader.dll /DELAYLOAD:PDPerfPlugin.dll /DELAYLOAD:d3d11.dll /DELAYLOAD:d3d12.dll /DELAYLOAD:D3DCOMPILER_47.dll"
+LINK_FLAGS = "/DELAYLOAD:openvr_api.dll /DELAYLOAD:openxr_loader.dll /DELAYLOAD:PDPerfPlugin.dll /DELAYLOAD:sl.interposer.dll /DELAYLOAD:d3d11.dll /DELAYLOAD:d3d12.dll /DELAYLOAD:D3DCOMPILER_47.dll"
 RUNTIME_OUTPUT_DIRECTORY_RELEASE = "${CMAKE_BINARY_DIR}/bin/REFramework"
 RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO = "${CMAKE_BINARY_DIR}/bin/REFramework"
 LIBRARY_OUTPUT_DIRECTORY_RELEASE = "${CMAKE_BINARY_DIR}/lib/REFramework"

@@ -7,9 +7,11 @@
 #include <sdk/RETypeDefinition.hpp>
 #include <sdk/RETypeDB.hpp>
 
-#include <utility/FunctionHook.hpp>
+#include <sdk/Application.hpp>
+#include <sdk/SceneManager.hpp>
 
 #include "REFramework.hpp"
+#include "ptdlss/CmdListHook.hpp"
 #include "ScriptRunner.hpp"
 #include "PathTracingDLSS.hpp"
 
@@ -35,10 +37,28 @@ void PathTracingDLSS::on_draw_ui() {
         return;
     }
 
+    if (ImGui::TreeNode("DLSS Super Resolution")) {
+        if (!g_framework->is_dx12()) {
+            ImGui::TextWrapped("Needs DirectX 12. Switch the game's graphics API to DirectX 12.");
+        } else if (m_tried_setup && !ptdlss::streamline::is_supported(sl::kFeatureDLSS)) {
+            ImGui::TextWrapped("DLSS is not available on this system. See the log for the reason.");
+        } else {
+            m_sr_enabled->draw("Enabled");
+            m_sr_quality->draw("Quality");
+            m_sr_preset->draw("Model preset");
+        }
+
+        ImGui::TreePop();
+    }
+
 #ifdef DEVELOPER
     if (ImGui::TreeNode("Developer")) {
         if (ImGui::Button("Dump render layers to log")) {
             dump_render_layers();
+        }
+
+        for (IModValue& option : m_dev_options) {
+            option.draw(dynamic_cast<ModValue<bool>*>(&option) != nullptr ? "toggle" : "value");
         }
 
         ImGui::TreePop();
@@ -46,10 +66,308 @@ void PathTracingDLSS::on_draw_ui() {
 #endif
 }
 
+void PathTracingDLSS::on_scene_layer_update(sdk::renderer::layer::Scene* scene, void* render_context) {
+    if (!m_upscaling_active || scene->get_camera() != sdk::get_primary_camera()) {
+        return;
+    }
+
+    // The engine's own sub-pixel jitter belongs to its TAA and is off while its DLSS stage runs; the missing
+    // backend would have provided it. Ours goes into the same three constant blocks the engine's TAA jitters.
+    const auto main = scene->get_scene_info();
+
+    if (main == nullptr) {
+        return;
+    }
+
+    static const auto halton = [](uint32_t index, uint32_t base) {
+        auto result = 0.0f;
+        auto fraction = 1.0f;
+
+        for (; index > 0; index /= base) {
+            fraction /= (float)base;
+            result += fraction * (float)(index % base);
+        }
+
+        return result;
+    };
+
+    const auto scale = m_render_scale.load();
+    const auto phases = std::max<uint32_t>(8, (uint32_t)std::ceil(8.0f / (scale * scale))); // DLSS's recommended sequence length
+    const auto index = (m_jitter_index++ % phases) + 1;
+
+    // Offset of the image in render pixels, x to the right and y down.
+    m_jitter = {halton(index, 2) - 0.5f, halton(index, 3) - 0.5f};
+
+    float size[4]{};
+    static const auto get_size = sdk::find_method_definition("via.render.layer.Scene", "get_Size");
+
+    if (get_size == nullptr) {
+        return;
+    }
+
+    get_size->call<void*>(&size, sdk::get_thread_context(), scene);
+
+    if (size[0] < 1.0f || size[1] < 1.0f) {
+        return;
+    }
+
+    // Clip space spans 2 units over the image, with y up.
+    const auto x = -2.0f * m_jitter.x / size[0];
+    const auto y = 2.0f * m_jitter.y / size[1];
+    const auto previous_view = std::exchange(m_previous_view, main->view_matrix);
+
+    for (const auto name : {"SceneInfo", "DepthDistortionSceneInfo", "ZPrepassSceneInfo"}) {
+        const auto info = scene->get_reflection_property<sdk::renderer::SceneInfo*>(name);
+
+        if (info == nullptr) {
+            continue;
+        }
+
+        // The previous frame gets this frame's offset too, so motion vectors do not contain the jitter.
+        if (previous_view) {
+            Matrix4x4f offset{0.0f};
+            offset[2][0] = x;
+            offset[2][1] = y;
+            info->old_view_projection_matrix += offset * *previous_view;
+        }
+
+        info->projection_matrix[2][0] += x;
+        info->projection_matrix[2][1] += y;
+        info->inverse_projection_matrix = glm::inverse(info->projection_matrix);
+        info->view_projection_matrix = info->projection_matrix * info->view_matrix;
+        info->inverse_view_projection_matrix = glm::inverse(info->view_projection_matrix);
+    }
+}
+
 void PathTracingDLSS::on_pre_application_entry(void* entry, const char* name, size_t hash) {
     if (hash == "BeginRendering"_fnv) {
         poll_command_file();
+        update_upscaling();
     }
+}
+
+PathTracingDLSS::Quality PathTracingDLSS::resolve_quality() const {
+    const auto quality = (Quality)m_sr_quality->value();
+
+    if (quality != Quality::Auto) {
+        return quality;
+    }
+
+    // NVIDIA's guidance: the higher the output resolution, the lower the input can be.
+    const auto height = m_output_height.load();
+
+    if (height > 2160) {
+        return Quality::UltraPerformance;
+    }
+
+    return height > 1440 ? Quality::Performance : Quality::Quality;
+}
+
+void PathTracingDLSS::set_render_scale(float scale) {
+    static const auto renderer_t = sdk::find_type_definition("via.render.Renderer");
+    static const auto config_t = sdk::find_type_definition("via.render.RenderConfig");
+    static const auto get_config = renderer_t != nullptr ? renderer_t->get_method("get_RenderConfig") : nullptr;
+    static const auto get_rate = config_t != nullptr ? config_t->get_method("get_ImageQualityRate") : nullptr;
+    static const auto set_rate = config_t != nullptr ? config_t->get_method("set_ImageQualityRate") : nullptr;
+
+    if (get_config == nullptr || get_rate == nullptr || set_rate == nullptr) {
+        return;
+    }
+
+    const auto context = sdk::get_thread_context();
+    const auto config = get_config->call<::REManagedObject*>(context, renderer_t->get_instance());
+
+    if (config == nullptr) {
+        return;
+    }
+
+    const auto current = get_rate->call<float>(context, config);
+
+    if (!m_game_render_scale) {
+        m_game_render_scale = current;
+    }
+
+    if (current != scale) {
+        set_rate->call<void*>(context, config, scale);
+    }
+}
+
+void PathTracingDLSS::update_upscaling() {
+    if (!g_framework->is_dx12()) {
+        return;
+    }
+
+    const auto device = g_framework->get_d3d12_hook()->get_device();
+
+    if (device == nullptr) {
+        return;
+    }
+
+    if (!m_tried_setup) {
+        m_tried_setup = true;
+
+        if (ptdlss::streamline::init() && ptdlss::streamline::attach(device) && ptdlss::CmdListHook::install(device)) {
+            m_native_stage = ptdlss::native_stage::install([this](auto context, auto scene, const auto& inputs) { on_native_evaluate(context, scene, inputs); });
+        }
+    }
+
+    const auto active = m_native_stage && m_sr_enabled->value() && ptdlss::streamline::is_supported(sl::kFeatureDLSS);
+
+    ptdlss::native_stage::set_enabled(active, m_dev_before_post->value());
+
+    if (active) {
+        // The engine's own render scale setting is how its DLSS stage chooses the input resolution.
+        static constexpr float SCALES[]{1.0f, 1.0f, 2.0f / 3.0f, 0.58f, 0.5f, 1.0f / 3.0f};
+        m_render_scale = SCALES[(int32_t)resolve_quality()];
+        set_render_scale(m_render_scale);
+
+        if (const auto camera = sdk::get_primary_camera(); camera != nullptr) {
+            m_near = sdk::call_object_func_easy<float>(camera, "get_NearClipPlane");
+            m_far = sdk::call_object_func_easy<float>(camera, "get_FarClipPlane");
+        }
+    } else if (m_upscaling_active && m_game_render_scale) {
+        set_render_scale(*m_game_render_scale);
+        m_game_render_scale.reset();
+    }
+
+    m_upscaling_active = active;
+}
+
+sdk::renderer::Texture* PathTracingDLSS::get_placeholder(size_t slot, sdk::renderer::Texture* like) {
+    auto& placeholder = m_placeholders[slot];
+    const auto like_desc = like->get_desc();
+
+    if (placeholder.texture != nullptr && placeholder.format == like_desc->format) {
+        return placeholder.texture;
+    }
+
+    // The engine's texture description is larger than the part the SDK names; copy all of it.
+    uint8_t desc[0x80]{};
+    memcpy(desc, like_desc, sizeof(desc));
+
+    const auto new_desc = (sdk::renderer::Texture::Desc*)desc;
+    new_desc->width = 8;
+    new_desc->height = 8;
+    new_desc->mip = 1;
+
+    // shortcut: a replaced placeholder is never released because queued render commands may still name it;
+    // formats only change with a graphics setting, so this leaks a handful of 8x8 textures at most.
+    placeholder.texture = sdk::renderer::create_texture(new_desc);
+    placeholder.format = like_desc->format;
+
+    if (placeholder.texture != nullptr) {
+        if (const auto container = placeholder.texture->get_d3d12_resource_container(); container != nullptr) {
+            ptdlss::CmdListHook::add_placeholder(container->get_native_resource());
+        }
+    }
+
+    return placeholder.texture;
+}
+
+void PathTracingDLSS::on_native_evaluate(sdk::renderer::RenderContext* context, sdk::renderer::layer::Scene* scene, const ptdlss::native_stage::Inputs& inputs) {
+    const auto native = [](sdk::renderer::Texture* texture) -> ID3D12Resource* {
+        const auto container = texture != nullptr ? texture->get_d3d12_resource_container() : nullptr;
+        return container != nullptr ? container->get_native_resource() : nullptr;
+    };
+
+    sdk::renderer::Texture* const textures[]{inputs.color, inputs.depth, inputs.motion, inputs.exposure, inputs.output};
+    ID3D12Resource* resources[std::size(textures)]{};
+    sdk::renderer::Texture* placeholders[std::size(textures)]{};
+
+    for (size_t i = 0; i < std::size(textures); ++i) {
+        resources[i] = native(textures[i]);
+        placeholders[i] = textures[i] != nullptr ? get_placeholder(i, textures[i]) : nullptr;
+
+        if (resources[i] == nullptr || native(placeholders[i]) == nullptr) {
+            return;
+        }
+    }
+
+    const auto output_desc = inputs.output->get_desc();
+    m_output_height = output_desc->height;
+
+    ptdlss::UpscaleFrame frame{};
+    frame.color = resources[0];
+    frame.depth = resources[1];
+    frame.motion = resources[2];
+    frame.exposure = resources[3];
+    frame.output = resources[4];
+    frame.render_width = inputs.width;
+    frame.render_height = inputs.height;
+
+    static constexpr sl::DLSSMode MODES[]{sl::DLSSMode::eMaxQuality, sl::DLSSMode::eDLAA, sl::DLSSMode::eMaxQuality, sl::DLSSMode::eBalanced,
+        sl::DLSSMode::eMaxPerformance, sl::DLSSMode::eUltraPerformance};
+    const auto preset = (sl::DLSSPreset)m_sr_preset->value(); // the combo is in the enum's order
+
+    auto& options = frame.options;
+    options.mode = MODES[(int32_t)resolve_quality()];
+    options.outputWidth = output_desc->width;
+    options.outputHeight = output_desc->height;
+    options.colorBuffersHDR = sl::Boolean::eTrue;
+    options.dlaaPreset = preset;
+    options.qualityPreset = preset;
+    options.balancedPreset = preset;
+    options.performancePreset = preset;
+    options.ultraPerformancePreset = preset;
+
+    // glm matrices (column vectors, column-major) have the same bytes as Streamline's (row vectors, row-major).
+    const auto to_sl = [](const Matrix4x4f& m) {
+        sl::float4x4 out{};
+        memcpy(&out, &m, sizeof(out));
+        return out;
+    };
+
+    // Camera data without the jitter.
+    const auto info = scene->get_jitter_disable_scene_info();
+
+    if (info == nullptr) {
+        return;
+    }
+
+    const auto& projection = info->projection_matrix;
+    const auto clip_to_prev_clip = info->old_view_projection_matrix * info->inverse_view_projection_matrix;
+    const auto& camera = info->inverse_view_matrix;
+
+    auto& constants = frame.constants;
+    constants.cameraViewToClip = to_sl(projection);
+    constants.clipToCameraView = to_sl(info->inverse_projection_matrix);
+    constants.clipToPrevClip = to_sl(clip_to_prev_clip);
+    constants.prevClipToClip = to_sl(glm::inverse(clip_to_prev_clip));
+    constants.jitterOffset = {m_jitter.x * m_dev_jitter_scale_x->value(), m_jitter.y * m_dev_jitter_scale_y->value()};
+    constants.mvecScale = {m_dev_motion_scale_x->value(), m_dev_motion_scale_y->value()};
+    constants.cameraPinholeOffset = {0.0f, 0.0f};
+    constants.cameraRight = {camera[0][0], camera[0][1], camera[0][2]};
+    constants.cameraUp = {camera[1][0], camera[1][1], camera[1][2]};
+    constants.cameraFwd = {-camera[2][0], -camera[2][1], -camera[2][2]};
+    constants.cameraPos = {camera[3][0], camera[3][1], camera[3][2]};
+    constants.cameraNear = m_near;
+    constants.cameraFar = m_far;
+    constants.cameraFOV = 2.0f * std::atan(1.0f / projection[1][1]);
+    constants.cameraAspectRatio = projection[1][1] / projection[0][0];
+    constants.motionVectorsInvalidValue = 0.0f;
+    constants.depthInverted = sl::Boolean::eTrue;
+    constants.cameraMotionIncluded = sl::Boolean::eTrue;
+    constants.motionVectors3D = sl::Boolean::eFalse;
+    constants.reset = inputs.reset != 0 ? sl::Boolean::eTrue : sl::Boolean::eFalse;
+    constants.orthographicProjection = sl::Boolean::eFalse;
+    constants.motionVectorsDilated = sl::Boolean::eFalse;
+    constants.motionVectorsJittered = sl::Boolean::eFalse;
+
+#ifdef DEVELOPER
+    if (static uint32_t frames{}; frames++ % 240 < 4) {
+        spdlog::info("[PathTracingDLSS] frame {}: {}x{} jitter ({}, {}) reset {}", frames, inputs.width, inputs.height, constants.jitterOffset.x,
+            constants.jitterOffset.y, inputs.reset);
+    }
+#endif
+
+    // Each "copy" makes the engine put its texture into a known state; none of them is really performed.
+    for (size_t i = 0; i < 4; ++i) {
+        context->copy_texture(placeholders[i], textures[i]);
+        ptdlss::CmdListHook::push({native(placeholders[i]), resources[i]});
+    }
+
+    context->copy_texture(inputs.output, placeholders[4]);
+    ptdlss::CmdListHook::push({resources[4], native(placeholders[4]), [this, frame](ID3D12GraphicsCommandList* list) { m_upscaler.evaluate(list, frame); }});
 }
 
 void PathTracingDLSS::poll_command_file() {
@@ -77,6 +395,10 @@ void PathTracingDLSS::poll_command_file() {
         option.config_load(commands);
     }
 
+    for (IModValue& option : m_dev_options) {
+        option.config_load(commands);
+    }
+
     if (commands.get<bool>("PathTracingDLSS_DumpRenderLayers").value_or(false)) {
         dump_render_layers();
     }
@@ -92,51 +414,6 @@ void PathTracingDLSS::poll_command_file() {
                 state->run_script((REFramework::get_persistent_dir("reframework") / *script).string());
             }
         });
-    }
-
-    // experiment: RE2 only, hardcoded addresses, to see what the engine's own DLSS stage does when forced on
-    if (const auto force = commands.get<bool>("PathTracingDLSS_Re2Native"); force.has_value() && sdk::GameIdentity::get().is_re2()) {
-        static std::unique_ptr<FunctionHook> set_dlss_hook{};
-        static std::unique_ptr<FunctionHook> emit_ext_hook{};
-        static bool forced{};
-        static bool before_post{};
-        static int log_budget{};
-
-        forced = *force;
-        before_post = commands.get<bool>("PathTracingDLSS_Re2NativeBefore").value_or(true);
-        log_budget = 3;
-
-        if (set_dlss_hook == nullptr) {
-            using SetDlss = void (*)(void*, bool, bool);
-            set_dlss_hook = std::make_unique<FunctionHook>(0x14285e4f0, (SetDlss)[](void* scene, bool use, bool before) {
-                set_dlss_hook->get_original<void(void*, bool, bool)>()(scene, forced ? true : use, forced ? before_post : before);
-            });
-            set_dlss_hook->create();
-
-            using EmitExt = void (*)(void*, uint32_t, uint64_t*);
-            emit_ext_hook = std::make_unique<FunctionHook>(0x142a35090, (EmitExt)[](void* ctx, uint32_t type, uint64_t* desc) {
-                if (log_budget > 0 && desc != nullptr) {
-                    --log_budget;
-                    spdlog::info("[ext] type {} flag {:x} value {:x} size {}x{}", type, (uint8_t)desc[0], (uint32_t)(desc[0] >> 32), (uint32_t)desc[1], (uint32_t)(desc[1] >> 32));
-
-                    for (auto i = 2; i < 7; ++i) {
-                        const auto res = (sdk::renderer::Texture*)desc[i];
-
-                        if (res == nullptr || IsBadReadPtr(res, 0x100)) {
-                            spdlog::info("[ext]  res{} {:x} unreadable", i, (uintptr_t)res);
-                            continue;
-                        }
-
-                        const auto tex_desc = res->get_desc();
-                        spdlog::info("[ext]  res{} {:x} vtable {:x} as texture: {}x{} fmt {}", i, (uintptr_t)res, *(uintptr_t*)res - 0x140000000, tex_desc->width,
-                            tex_desc->height, tex_desc->format);
-                    }
-                }
-
-                emit_ext_hook->get_original<void(void*, uint32_t, uint64_t*)>()(ctx, type, desc);
-            });
-            emit_ext_hook->create();
-        }
     }
 
     spdlog::info("[PathTracingDLSS] Ran command file");

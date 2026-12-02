@@ -1,5 +1,7 @@
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <deque>
 #include <memory>
 #include <mutex>
 
@@ -69,9 +71,8 @@ bool g_installed{};
 std::mutex g_install_mutex{};
 
 std::mutex g_marker_mutex{};
-std::atomic<ID3D12Resource*> g_marker_dst{};
-ID3D12Resource* g_marker_src{};
-CmdListHook::Callback g_marker_callback{};
+std::deque<CmdListHook::Marker> g_markers{};
+std::array<std::atomic<ID3D12Resource*>, 32> g_placeholders{};
 
 // Set while our callback records on a list, so its own calls are not mistaken for the engine's.
 thread_local bool g_in_callback{};
@@ -95,7 +96,13 @@ ListState* find_state(List* list, bool create) {
         }
     }
 
-    return nullptr; // more lists than slots: this list simply gets no restore
+    static std::atomic<bool> warned{};
+
+    if (!warned.exchange(true)) {
+        spdlog::warn("[CmdListHook] More command lists than state slots, some lists will not have their state restored");
+    }
+
+    return nullptr;
 }
 
 template <typename T> T original(Slot slot) {
@@ -140,27 +147,61 @@ void restore(List* list, const ListState& state) {
     }
 }
 
-// Called for every copy the engine records. Returns after the marker's callback ran, if this is the marker.
-void on_copy(List* list, ID3D12Resource* dst, ID3D12Resource* src) {
-    if (g_in_callback || dst == nullptr || dst != g_marker_dst.load(std::memory_order_relaxed)) {
-        return;
+bool is_placeholder(ID3D12Resource* resource) {
+    for (auto& placeholder : g_placeholders) {
+        const auto current = placeholder.load(std::memory_order_relaxed);
+
+        if (current == nullptr) {
+            return false;
+        }
+
+        if (current == resource) {
+            return true;
+        }
     }
 
-    std::scoped_lock _{g_marker_mutex};
+    return false;
+}
 
-    if (dst != g_marker_dst.load() || src != g_marker_src || !g_marker_callback) {
-        return;
+// Called for every copy the engine records. True when the copy involves a placeholder and must be dropped.
+bool on_copy(List* list, ID3D12Resource* dst, ID3D12Resource* src, uint32_t dst_subresource) {
+    if (g_in_callback || (!is_placeholder(dst) && !is_placeholder(src))) {
+        return false;
     }
 
-    g_in_callback = true;
-    g_marker_callback(list);
-    g_in_callback = false;
+    // A texture with several planes (depth + stencil) is copied plane by plane; only the first one counts.
+    if (dst_subresource != 0) {
+        return true;
+    }
 
-    if (const auto state = find_state(list, false); state != nullptr) {
+    CmdListHook::Callback callback{};
+
+    {
+        std::scoped_lock _{g_marker_mutex};
+
+        const auto it = std::ranges::find_if(g_markers, [&](const auto& marker) { return marker.dst == dst && marker.src == src; });
+
+        if (it == g_markers.end()) {
+            return true;
+        }
+
+        // Anything pushed before the match belongs to a frame whose copies never reached a command list.
+        callback = std::move(it->callback);
+        g_markers.erase(g_markers.begin(), it + 1);
+    }
+
+    if (callback) {
         g_in_callback = true;
-        restore(list, *state);
+        callback(list);
+
+        if (const auto state = find_state(list, false); state != nullptr) {
+            restore(list, *state);
+        }
+
         g_in_callback = false;
     }
+
+    return true;
 }
 
 HRESULT STDMETHODCALLTYPE reset_hook(List* list, ID3D12CommandAllocator* allocator, ID3D12PipelineState* initial_state) {
@@ -183,15 +224,18 @@ void STDMETHODCALLTYPE clear_state_hook(List* list, ID3D12PipelineState* pipelin
 
 void STDMETHODCALLTYPE copy_texture_region_hook(List* list, const D3D12_TEXTURE_COPY_LOCATION* dst, UINT x, UINT y, UINT z,
                                                 const D3D12_TEXTURE_COPY_LOCATION* src, const D3D12_BOX* box) {
-    if (dst != nullptr && src != nullptr) {
-        on_copy(list, dst->pResource, src->pResource);
+    if (dst != nullptr && src != nullptr && on_copy(list, dst->pResource, src->pResource, dst->Type == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX ? dst->SubresourceIndex : 0)) {
+        return;
     }
 
     original<decltype(&copy_texture_region_hook)>(Slot::CopyTextureRegion)(list, dst, x, y, z, src, box);
 }
 
 void STDMETHODCALLTYPE copy_resource_hook(List* list, ID3D12Resource* dst, ID3D12Resource* src) {
-    on_copy(list, dst, src);
+    if (on_copy(list, dst, src, 0)) {
+        return;
+    }
+
     original<decltype(&copy_resource_hook)>(Slot::CopyResource)(list, dst, src);
 }
 
@@ -333,10 +377,26 @@ bool CmdListHook::install(ID3D12Device* device) {
     return true;
 }
 
-void CmdListHook::set_marker(ID3D12Resource* dst, ID3D12Resource* src, Callback callback) {
+void CmdListHook::add_placeholder(ID3D12Resource* resource) {
+    for (auto& placeholder : g_placeholders) {
+        ID3D12Resource* expected = nullptr;
+
+        if (placeholder.compare_exchange_strong(expected, resource) || expected == resource) {
+            return;
+        }
+    }
+
+    spdlog::error("[CmdListHook] Out of placeholder slots");
+}
+
+void CmdListHook::push(Marker marker) {
     std::scoped_lock _{g_marker_mutex};
-    g_marker_src = src;
-    g_marker_callback = std::move(callback);
-    g_marker_dst = dst;
+
+    // Markers only pile up if the engine stopped recording our copies; keep the list short then.
+    if (g_markers.size() >= 64) {
+        g_markers.pop_front();
+    }
+
+    g_markers.push_back(std::move(marker));
 }
 } // namespace ptdlss
