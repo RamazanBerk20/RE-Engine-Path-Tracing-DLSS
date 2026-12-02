@@ -23,6 +23,11 @@ struct UpscaleFrame {
 
     sl::Constants constants{};
     sl::DLSSOptions options{};
+
+    // Dev: log the motion vector at the screen centre next to this, the motion the camera matrices predict there
+    // (clip space units, previous position minus current).
+    bool log_motion{};
+    float expected_motion[2]{};
 };
 
 class Upscaler {
@@ -41,5 +46,10 @@ private:
     sl::DLSSOptions m_options{};
     bool m_options_set{};
     bool m_logged_error{};
+
+    void log_motion(ID3D12GraphicsCommandList* list, const UpscaleFrame& frame);
+    ComPtr<ID3D12Resource> m_motion_readback[4]{};
+    float m_motion_expected[4][2]{};
+    uint32_t m_motion_frame{};
 };
 } // namespace ptdlss

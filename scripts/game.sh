@@ -23,7 +23,7 @@ INSTALLDIR=$(sed -n 's/.*"installdir"[[:space:]]*"\(.*\)"/\1/p' "$STEAM/steamapp
 GAME="$STEAM/steamapps/common/$INSTALLDIR"
 PFX="$STEAM/steamapps/compatdata/$APPID/pfx"
 LOG="$GAME/re2_framework_log.txt"
-pid() { pgrep -u "$(id -u)" -f "\\\\${EXE}\$" | head -1; }
+pid() { pgrep -u "$(id -u)" -f "\\\\${EXE}( |\$)" | head -1; }
 
 case "$1" in
   dir) echo "$GAME" ;;

@@ -58,8 +58,74 @@ bool Upscaler::ensure_output(ID3D12GraphicsCommandList* list, ID3D12Resource* li
     return true;
 }
 
+// Dev tool: copies one motion vector texel per frame into a readback buffer and logs the one copied three
+// frames ago (long enough for the GPU to have run it) with what the camera matrices predicted for it.
+void Upscaler::log_motion(ID3D12GraphicsCommandList* list, const UpscaleFrame& frame) {
+    const auto slot = m_motion_frame++ % std::size(m_motion_readback);
+    auto& buffer = m_motion_readback[slot];
+
+    if (buffer == nullptr) {
+        ComPtr<ID3D12Device> device{};
+        list->GetDevice(IID_PPV_ARGS(&device));
+
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.Type = D3D12_HEAP_TYPE_READBACK;
+
+        D3D12_RESOURCE_DESC desc{};
+        desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        desc.Width = 256;
+        desc.Height = 1;
+        desc.DepthOrArraySize = 1;
+        desc.MipLevels = 1;
+        desc.SampleDesc.Count = 1;
+        desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+        if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&buffer)))) {
+            return;
+        }
+    } else {
+        uint16_t* data{};
+        const D3D12_RANGE range{0, 4};
+
+        if (SUCCEEDED(buffer->Map(0, &range, (void**)&data))) {
+            const auto half_to_float = [](uint16_t h) {
+                const auto exponent = (h >> 10) & 0x1f;
+                const auto mantissa = h & 0x3ff;
+                const auto value = exponent == 0 ? std::ldexp((float)mantissa, -24) : std::ldexp((float)(mantissa | 0x400), exponent - 25);
+                return (h & 0x8000) != 0 ? -value : value;
+            };
+
+            if (m_motion_frame % 30 == 0) {
+                spdlog::info("[Upscaler] motion at centre: texture ({}, {}) expected clip ({}, {}) render {}x{}", half_to_float(data[0]), half_to_float(data[1]),
+                    m_motion_expected[slot][0], m_motion_expected[slot][1], frame.render_width, frame.render_height);
+            }
+
+            buffer->Unmap(0, nullptr);
+        }
+    }
+
+    m_motion_expected[slot][0] = frame.expected_motion[0];
+    m_motion_expected[slot][1] = frame.expected_motion[1];
+
+    D3D12_TEXTURE_COPY_LOCATION dst{};
+    dst.pResource = buffer.Get();
+    dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    dst.PlacedFootprint.Footprint = {DXGI_FORMAT_R16G16_FLOAT, 1, 1, 1, 256};
+
+    D3D12_TEXTURE_COPY_LOCATION src{};
+    src.pResource = frame.motion;
+    src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+
+    const D3D12_BOX box{frame.render_width / 2, frame.render_height / 2, 0, frame.render_width / 2 + 1, frame.render_height / 2 + 1, 1};
+    list->CopyTextureRegion(&dst, 0, 0, 0, &src, &box);
+}
+
 void Upscaler::evaluate(ID3D12GraphicsCommandList* list, const UpscaleFrame& frame) {
     std::scoped_lock _{m_mutex};
+
+    if (frame.log_motion) {
+        log_motion(list, frame);
+    }
 
     const auto fail = [&](const char* what, sl::Result result) {
         if (!m_logged_error) {

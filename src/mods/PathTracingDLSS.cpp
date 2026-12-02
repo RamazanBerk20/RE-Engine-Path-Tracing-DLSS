@@ -334,7 +334,9 @@ void PathTracingDLSS::on_native_evaluate(sdk::renderer::RenderContext* context, 
     constants.clipToPrevClip = to_sl(clip_to_prev_clip);
     constants.prevClipToClip = to_sl(glm::inverse(clip_to_prev_clip));
     constants.jitterOffset = {m_jitter.x * m_dev_jitter_scale_x->value(), m_jitter.y * m_dev_jitter_scale_y->value()};
-    constants.mvecScale = {m_dev_motion_scale_x->value(), m_dev_motion_scale_y->value()};
+    // The engine's conversion pass writes motion in render pixels (previous position minus current, y down), which
+    // is DLSS's own convention; Streamline wants it as a fraction of the image.
+    constants.mvecScale = {m_dev_motion_scale_x->value() / (float)inputs.width, m_dev_motion_scale_y->value() / (float)inputs.height};
     constants.cameraPinholeOffset = {0.0f, 0.0f};
     constants.cameraRight = {camera[0][0], camera[0][1], camera[0][2]};
     constants.cameraUp = {camera[1][0], camera[1][1], camera[1][2]};
@@ -354,6 +356,14 @@ void PathTracingDLSS::on_native_evaluate(sdk::renderer::RenderContext* context, 
     constants.motionVectorsJittered = sl::Boolean::eFalse;
 
 #ifdef DEVELOPER
+    if (m_dev_log_motion->value()) {
+        // Where the point at the screen centre was last frame, far away so only camera rotation counts.
+        const auto previous = clip_to_prev_clip * Vector4f{0.0f, 0.0f, 0.0001f, 1.0f};
+        frame.log_motion = true;
+        frame.expected_motion[0] = previous.x / previous.w;
+        frame.expected_motion[1] = previous.y / previous.w;
+    }
+
     if (static uint32_t frames{}; frames++ % 240 < 4) {
         spdlog::info("[PathTracingDLSS] frame {}: {}x{} jitter ({}, {}) reset {}", frames, inputs.width, inputs.height, constants.jitterOffset.x,
             constants.jitterOffset.y, inputs.reset);

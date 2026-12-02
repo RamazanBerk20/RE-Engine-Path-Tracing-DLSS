@@ -74,9 +74,10 @@ private:
         {"Auto", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M"}, 0)};
 
     // Tuning values for bring-up, set through the command file.
+    const ModToggle::Ptr m_dev_log_motion{ModToggle::create(generate_name("DevLogMotion"), false)};
     const ModToggle::Ptr m_dev_before_post{ModToggle::create(generate_name("DevBeforePostEffects"), true)};
-    const ModSlider::Ptr m_dev_motion_scale_x{ModSlider::create(generate_name("DevMotionScaleX"), -4.0f, 4.0f, 0.5f)};
-    const ModSlider::Ptr m_dev_motion_scale_y{ModSlider::create(generate_name("DevMotionScaleY"), -4.0f, 4.0f, -0.5f)};
+    const ModSlider::Ptr m_dev_motion_scale_x{ModSlider::create(generate_name("DevMotionScaleX"), -4.0f, 4.0f, 1.0f)};
+    const ModSlider::Ptr m_dev_motion_scale_y{ModSlider::create(generate_name("DevMotionScaleY"), -4.0f, 4.0f, 1.0f)};
     const ModSlider::Ptr m_dev_jitter_scale_x{ModSlider::create(generate_name("DevJitterScaleX"), -4.0f, 4.0f, 1.0f)};
     const ModSlider::Ptr m_dev_jitter_scale_y{ModSlider::create(generate_name("DevJitterScaleY"), -4.0f, 4.0f, 1.0f)};
 
@@ -87,6 +88,7 @@ private:
     };
 
     ValueList m_dev_options{
+        *m_dev_log_motion,
         *m_dev_before_post,
         *m_dev_motion_scale_x,
         *m_dev_motion_scale_y,
