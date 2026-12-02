@@ -190,28 +190,6 @@ FetchContent_Declare(kananlib
 )
 FetchContent_MakeAvailable(kananlib)
 
-# Target: pdperfmod
-if(REF_BUILD_DEPENDENCIES AND CMAKE_SIZEOF_VOID_P EQUAL 8) # build-framework-dependencies
-	set(pdperfmod_SOURCES
-		cmake.toml
-		"dependencies/pd-perfmod/dummy/PDPerfPlugin.cpp"
-	)
-
-	add_library(pdperfmod SHARED)
-
-	target_sources(pdperfmod PRIVATE ${pdperfmod_SOURCES})
-	source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${pdperfmod_SOURCES})
-
-	target_include_directories(pdperfmod PUBLIC
-		"dependencies/pd-perfmod/include"
-	)
-
-	set_target_properties(pdperfmod PROPERTIES
-		OUTPUT_NAME
-			PDPerfPlugin
-	)
-
-endif()
 # Target: spdlog
 if(REF_BUILD_DEPENDENCIES AND CMAKE_SIZEOF_VOID_P EQUAL 8) # build-framework-dependencies
 	set(spdlog_SOURCES
@@ -1671,8 +1649,6 @@ if(REF_BUILD_FRAMEWORK AND CMAKE_SIZEOF_VOID_P EQUAL 8) # build-framework
 		"src/mods/Scene.hpp"
 		"src/mods/ScriptRunner.cpp"
 		"src/mods/ScriptRunner.hpp"
-		"src/mods/TemporalUpscaler.cpp"
-		"src/mods/TemporalUpscaler.hpp"
 		"src/mods/VR.cpp"
 		"src/mods/VR.hpp"
 		"src/mods/bindings/FS.cpp"
@@ -1685,6 +1661,8 @@ if(REF_BUILD_FRAMEWORK AND CMAKE_SIZEOF_VOID_P EQUAL 8) # build-framework
 		"src/mods/bindings/Sdk.hpp"
 		"src/mods/ptdlss/CmdListHook.cpp"
 		"src/mods/ptdlss/CmdListHook.hpp"
+		"src/mods/ptdlss/FrameGenInputs.cpp"
+		"src/mods/ptdlss/FrameGenInputs.hpp"
 		"src/mods/ptdlss/NativeStage.cpp"
 		"src/mods/ptdlss/Re4Stage.cpp"
 		"src/mods/ptdlss/Re8Stage.cpp"
@@ -1802,7 +1780,6 @@ if(REF_BUILD_FRAMEWORK AND CMAKE_SIZEOF_VOID_P EQUAL 8) # build-framework
 		delayimp
 		DirectXTK
 		DirectXTK12
-		pdperfmod
 		sl.interposer
 	)
 
@@ -1810,7 +1787,7 @@ if(REF_BUILD_FRAMEWORK AND CMAKE_SIZEOF_VOID_P EQUAL 8) # build-framework
 		OUTPUT_NAME
 			dinput8
 		LINK_FLAGS
-			"/DELAYLOAD:openvr_api.dll /DELAYLOAD:openxr_loader.dll /DELAYLOAD:PDPerfPlugin.dll /DELAYLOAD:sl.interposer.dll /DELAYLOAD:d3d11.dll /DELAYLOAD:d3d12.dll /DELAYLOAD:D3DCOMPILER_47.dll"
+			"/DELAYLOAD:openvr_api.dll /DELAYLOAD:openxr_loader.dll /DELAYLOAD:sl.interposer.dll /DELAYLOAD:d3d11.dll /DELAYLOAD:d3d12.dll /DELAYLOAD:D3DCOMPILER_47.dll"
 		RUNTIME_OUTPUT_DIRECTORY_RELEASE
 			"${CMAKE_BINARY_DIR}/bin/REFramework"
 		RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO

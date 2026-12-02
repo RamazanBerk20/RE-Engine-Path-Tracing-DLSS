@@ -20,7 +20,6 @@
 #include "mods/LooseFileLoader.hpp"
 #include "mods/FaultyFileDetector.hpp"
 #include "mods/vr/games/RE8VR.hpp"
-#include "mods/TemporalUpscaler.hpp"
 #include "mods/PathTracingDLSS.hpp"
 
 #include "Mods.hpp"
@@ -44,7 +43,6 @@ Mods::Mods() {
     }
 
     m_mods.emplace_back(VR::get());
-    m_mods.emplace_back(TemporalUpscaler::get());
 
     if (sdk::GameIdentity::get().is_re8() || sdk::GameIdentity::get().is_re7()) {
         m_mods.emplace_back(RE8VR::get());

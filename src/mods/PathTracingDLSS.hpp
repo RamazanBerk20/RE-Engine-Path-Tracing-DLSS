@@ -6,6 +6,7 @@
 #include <sdk/intrusive_ptr.hpp>
 
 #include "Mod.hpp"
+#include "ptdlss/FrameGenInputs.hpp"
 #include "ptdlss/Stage.hpp"
 #include "ptdlss/Upscaler.hpp"
 
@@ -21,8 +22,10 @@ public:
     void on_config_save(utility::Config& cfg) override;
     void on_draw_ui() override;
     void on_pre_application_entry(void* entry, const char* name, size_t hash) override;
+    void on_application_entry(void* entry, const char* name, size_t hash) override;
     void on_scene_layer_update(sdk::renderer::layer::Scene* scene, void* render_context) override;
     bool on_pre_post_effect_layer_draw(sdk::renderer::layer::PostEffect* layer, void* render_context) override;
+    bool on_pre_overlay_layer_draw(sdk::renderer::layer::Overlay* layer, void* render_context) override;
 
 private:
     enum class Quality : int32_t { Auto, DLAA, Quality, Balanced, Performance, UltraPerformance };
@@ -31,9 +34,16 @@ private:
     // makes the engine render at the resolution the chosen quality needs.
     void update_upscaling();
     Quality resolve_quality() const;
+    // Reflex and Frame Generation settings, once per frame on the main thread.
+    void update_latency();
+    // "Auto" where the driver cannot choose the multiplier itself (Linux): as many generated frames as fit
+    // under the display's refresh rate.
+    uint32_t auto_generated_frames(uint32_t max_generated);
 
     // The engine reached the point of its frame where the upscaled image is needed (see Stage).
     void on_stage_evaluate(sdk::renderer::RenderContext* context, sdk::renderer::layer::Scene* scene, const ptdlss::StageInputs& inputs);
+    // The camera data Streamline wants with every frame. Sizes and motion scale are in render pixels.
+    std::optional<sl::Constants> make_constants(sdk::renderer::layer::Scene* scene, uint32_t width, uint32_t height, Vector2f motion_scale, Vector2f jitter, bool reset);
     // A tiny engine texture in the format of `like`, for CmdListHook markers.
     sdk::renderer::Texture* get_placeholder(size_t slot, sdk::renderer::Texture* like);
 
@@ -46,6 +56,7 @@ private:
 
     std::chrono::steady_clock::time_point m_last_command_poll{};
 
+    uint64_t m_frame_index{}; // frames recorded so far
     bool m_tried_setup{};
     std::unique_ptr<ptdlss::Stage> m_stage{};
     bool m_upscaling_active{};
@@ -63,7 +74,13 @@ private:
         sdk::renderer::Texture* texture{};
         uint32_t format{};
     };
-    std::array<Placeholder, 5> m_placeholders{};
+    std::array<Placeholder, 8> m_placeholders{};
+    ptdlss::FrameGenInputs m_frame_gen_inputs{};
+    bool m_frame_generation_active{};
+    std::chrono::steady_clock::time_point m_last_frame_time{};
+    std::chrono::steady_clock::time_point m_last_auto_decision{};
+    float m_rendered_fps{60.0f};
+    uint32_t m_auto_generated{1};
 
     const ModToggle::Ptr m_sr_enabled{ModToggle::create(generate_name("SuperResolution"), false)};
     const ModCombo::Ptr m_sr_quality{ModCombo::create(generate_name("SuperResolutionQuality"),
@@ -71,6 +88,11 @@ private:
     // Index 0 is NVIDIA's default for the quality mode; the rest are the model presets A to M in order.
     const ModCombo::Ptr m_sr_preset{ModCombo::create(generate_name("SuperResolutionPreset"),
         {"Auto", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M"}, 0)};
+
+    const ModCombo::Ptr m_reflex{ModCombo::create(generate_name("Reflex"), {"Off", "On", "On + Boost"}, 1)};
+    const ModToggle::Ptr m_fg_enabled{ModToggle::create(generate_name("FrameGeneration"), false)};
+    // Index 0 lets the driver choose the multiplier; the rest are 2x to 6x in order.
+    const ModCombo::Ptr m_fg_multiplier{ModCombo::create(generate_name("FrameGenerationMultiplier"), {"Auto", "2x", "3x", "4x", "5x", "6x"}, 1)};
 
     // Tuning values for bring-up, set through the command file.
     const ModToggle::Ptr m_dev_skip_evaluate{ModToggle::create(generate_name("DevSkipEvaluate"), false)};
@@ -84,6 +106,9 @@ private:
         *m_sr_enabled,
         *m_sr_quality,
         *m_sr_preset,
+        *m_reflex,
+        *m_fg_enabled,
+        *m_fg_multiplier,
     };
 
     ValueList m_dev_options{

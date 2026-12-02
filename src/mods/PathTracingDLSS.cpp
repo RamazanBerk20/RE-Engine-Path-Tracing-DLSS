@@ -149,11 +149,216 @@ bool PathTracingDLSS::on_pre_post_effect_layer_draw(sdk::renderer::layer::PostEf
     return true;
 }
 
+std::optional<sl::Constants> PathTracingDLSS::make_constants(sdk::renderer::layer::Scene* scene, uint32_t width, uint32_t height, Vector2f motion_scale, Vector2f jitter, bool reset) {
+    // glm matrices (column vectors, column-major) have the same bytes as Streamline's (row vectors, row-major).
+    const auto to_sl = [](const Matrix4x4f& m) {
+        sl::float4x4 out{};
+        memcpy(&out, &m, sizeof(out));
+        return out;
+    };
+
+    // Camera data without the jitter.
+    const auto info = scene->get_jitter_disable_scene_info();
+
+    if (info == nullptr || width == 0 || height == 0) {
+        return std::nullopt;
+    }
+
+    const auto& projection = info->projection_matrix;
+    const auto clip_to_prev_clip = info->old_view_projection_matrix * info->inverse_view_projection_matrix;
+    const auto& camera = info->inverse_view_matrix;
+
+    sl::Constants constants{};
+    constants.cameraViewToClip = to_sl(projection);
+    constants.clipToCameraView = to_sl(info->inverse_projection_matrix);
+    constants.clipToPrevClip = to_sl(clip_to_prev_clip);
+    constants.prevClipToClip = to_sl(glm::inverse(clip_to_prev_clip));
+    constants.jitterOffset = {jitter.x, jitter.y};
+    // Streamline wants motion as a fraction of the image.
+    constants.mvecScale = {motion_scale.x / (float)width, motion_scale.y / (float)height};
+    constants.cameraPinholeOffset = {0.0f, 0.0f};
+    constants.cameraRight = {camera[0][0], camera[0][1], camera[0][2]};
+    constants.cameraUp = {camera[1][0], camera[1][1], camera[1][2]};
+    constants.cameraFwd = {-camera[2][0], -camera[2][1], -camera[2][2]};
+    constants.cameraPos = {camera[3][0], camera[3][1], camera[3][2]};
+    constants.cameraNear = m_near;
+    constants.cameraFar = m_far;
+    constants.cameraFOV = 2.0f * std::atan(1.0f / projection[1][1]);
+    constants.cameraAspectRatio = projection[1][1] / projection[0][0];
+    constants.motionVectorsInvalidValue = 0.0f;
+    constants.depthInverted = sl::Boolean::eTrue;
+    constants.cameraMotionIncluded = sl::Boolean::eTrue;
+    constants.motionVectors3D = sl::Boolean::eFalse;
+    constants.reset = reset ? sl::Boolean::eTrue : sl::Boolean::eFalse;
+    constants.orthographicProjection = sl::Boolean::eFalse;
+    constants.motionVectorsDilated = sl::Boolean::eFalse;
+    constants.motionVectorsJittered = sl::Boolean::eFalse;
+    return constants;
+}
+
+bool PathTracingDLSS::on_pre_overlay_layer_draw(sdk::renderer::layer::Overlay* layer, void* render_context) {
+    const auto scene = (sdk::renderer::layer::Scene*)layer->get_parent();
+
+    // The scene is finished and the GUI not drawn yet: the moment to hand Frame Generation this frame's depth
+    // and motion vectors.
+    if (!m_frame_generation_active || scene == nullptr || scene->get_camera() != sdk::get_primary_camera()) {
+        return true;
+    }
+
+    const auto native = [](sdk::renderer::Texture* texture) -> ID3D12Resource* {
+        const auto container = texture != nullptr ? texture->get_d3d12_resource_container() : nullptr;
+        return container != nullptr ? container->get_native_resource() : nullptr;
+    };
+
+    const auto context = (sdk::renderer::RenderContext*)render_context;
+    const auto depth = scene->get_depth_stencil();
+    const auto motion_state = scene->get_motion_vectors_state();
+    const auto motion_rtv = motion_state != nullptr ? motion_state->get_rtv(0) : nullptr;
+    const auto motion = motion_rtv != nullptr ? motion_rtv->get_texture_d3d12().get() : nullptr;
+    const auto display_state = scene->get_target_state("PostMainTarget");
+    const auto display_rtv = display_state != nullptr ? display_state->get_rtv(0) : nullptr;
+    const auto display = display_rtv != nullptr ? display_rtv->get_texture_d3d12().get() : nullptr;
+    const auto jittered = scene->get_scene_info();
+    const auto unjittered = scene->get_jitter_disable_scene_info();
+
+    if (depth == nullptr || motion == nullptr || display == nullptr || jittered == nullptr || unjittered == nullptr) {
+        return true;
+    }
+
+    const auto depth_placeholder = get_placeholder(5, depth);
+    const auto motion_placeholder = get_placeholder(6, motion);
+    const auto display_placeholder = get_placeholder(7, display);
+
+    for (const auto texture : {depth, motion, display, depth_placeholder, motion_placeholder, display_placeholder}) {
+        if (native(texture) == nullptr) {
+            return true;
+        }
+    }
+
+    ptdlss::FrameGenFrame frame{};
+    frame.token = ptdlss::streamline::frame();
+    frame.depth = native(depth);
+    frame.motion = native(motion);
+    frame.hudless = native(display);
+    frame.render_width = motion->get_desc()->width;
+    frame.render_height = motion->get_desc()->height;
+
+    // Whatever jitters the camera this frame (the mod, the engine's TAA or its FSR 2 mode) does it by offsetting
+    // the projection: clip space spans 2 units over the image, with y up.
+    const Vector2f jitter{
+        (jittered->projection_matrix[2][0] - unjittered->projection_matrix[2][0]) * -0.5f * (float)frame.render_width,
+        (jittered->projection_matrix[2][1] - unjittered->projection_matrix[2][1]) * 0.5f * (float)frame.render_height,
+    };
+
+    // The engine's velocity target is in clip space units too.
+    const auto constants = make_constants(scene, frame.render_width, frame.render_height,
+        {(float)frame.render_width * 0.5f, (float)frame.render_height * -0.5f}, jitter, false);
+
+    if (!constants) {
+        return true;
+    }
+
+    frame.constants = *constants;
+
+    // The games letterbox the scene to 16:9 inside the window.
+    const auto scene_width = display->get_desc()->width;
+    const auto scene_height = display->get_desc()->height;
+    const auto window_width = (std::max)(g_framework->get_d3d12_hook()->get_display_width(), scene_width);
+    const auto window_height = (std::max)(g_framework->get_d3d12_hook()->get_display_height(), scene_height);
+    frame.scene_in_backbuffer = {(window_height - scene_height) / 2, (window_width - scene_width) / 2, scene_width, scene_height};
+
+    // Each "copy" makes the engine put its texture into a known state; none of them is really performed.
+    context->copy_texture(depth_placeholder, depth);
+    ptdlss::CmdListHook::push({m_frame_index, native(depth_placeholder), frame.depth});
+    context->copy_texture(display_placeholder, display);
+    ptdlss::CmdListHook::push({m_frame_index, native(display_placeholder), frame.hudless});
+    context->copy_texture(motion_placeholder, motion);
+    ptdlss::CmdListHook::push({m_frame_index, native(motion_placeholder), frame.motion, [this, frame](ID3D12GraphicsCommandList* list) { m_frame_gen_inputs.capture(list, frame); }});
+    return true;
+}
+
 void PathTracingDLSS::on_pre_application_entry(void* entry, const char* name, size_t hash) {
-    if (hash == "BeginRendering"_fnv) {
+    namespace streamline = ptdlss::streamline;
+
+    // The engine's frame: read input (UpdateHID), simulate, then record the frame for the renderer between
+    // BeginRendering and EndRendering. Reflex delays the start of the frame so that input is read as late as possible.
+    switch (hash) {
+    case "UpdateHID"_fnv:
+        streamline::begin_frame();
+        break;
+    case "LockScene"_fnv:
+        streamline::set_marker(sl::PCLMarker::eSimulationEnd);
+        streamline::set_marker(sl::PCLMarker::eRenderSubmitStart);
+        break;
+    case "BeginRendering"_fnv:
+        ++m_frame_index;
         poll_command_file();
         update_upscaling();
+        update_latency();
+        break;
+    default:
+        break;
     }
+}
+
+void PathTracingDLSS::on_application_entry(void* entry, const char* name, size_t hash) {
+    if (hash == "EndRendering"_fnv) {
+        ptdlss::streamline::set_marker(sl::PCLMarker::eRenderSubmitEnd);
+    }
+}
+
+void PathTracingDLSS::update_latency() {
+    namespace streamline = ptdlss::streamline;
+
+    if (!streamline::is_attached()) {
+        return;
+    }
+
+    const auto frame_generation = m_fg_enabled->value() && streamline::is_supported(sl::kFeatureDLSS_G);
+    // Frame Generation does not work without Reflex.
+    const auto reflex = frame_generation && m_reflex->value() == 0 ? 1 : m_reflex->value();
+
+    static constexpr sl::ReflexMode MODES[]{sl::ReflexMode::eOff, sl::ReflexMode::eLowLatency, sl::ReflexMode::eLowLatencyWithBoost};
+    streamline::set_reflex(MODES[reflex]);
+
+    const auto info = streamline::frame_generation_info();
+    const auto multiplier = m_fg_multiplier->value();
+    const auto automatic = multiplier == 0;
+    const auto generated = automatic && !info.dynamic_supported ? auto_generated_frames(info.max_generated_frames) : (uint32_t)(std::max)(multiplier, 1);
+    streamline::set_frame_generation({frame_generation, automatic, generated});
+    m_frame_generation_active = frame_generation;
+}
+
+uint32_t PathTracingDLSS::auto_generated_frames(uint32_t max_generated) {
+    const auto now = std::chrono::steady_clock::now();
+    const auto frame_time = std::chrono::duration<float>(now - m_last_frame_time).count();
+    m_last_frame_time = now;
+
+    if (frame_time > 0.0f && frame_time < 0.5f) {
+        m_rendered_fps += (1.0f / frame_time - m_rendered_fps) * 0.05f;
+    }
+
+    if (now - m_last_auto_decision < std::chrono::milliseconds{500}) {
+        return m_auto_generated;
+    }
+
+    m_last_auto_decision = now;
+
+    DEVMODEW mode{};
+    mode.dmSize = sizeof(mode);
+    const auto refresh = EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &mode) && mode.dmDisplayFrequency > 1 ? (float)mode.dmDisplayFrequency : 60.0f;
+
+    // Generating one more frame also slows rendering down a little, so the two thresholds cannot both hold
+    // for neighbouring multipliers and the choice does not flip back and forth.
+    const auto presented = (float)(m_auto_generated + 1);
+
+    if (m_auto_generated < (std::max)(max_generated, 1u) && m_rendered_fps * (presented + 1.0f) <= refresh * 0.97f) {
+        ++m_auto_generated;
+    } else if (m_auto_generated > 1 && m_rendered_fps * presented > refresh * 1.1f) {
+        --m_auto_generated;
+    }
+
+    return m_auto_generated;
 }
 
 PathTracingDLSS::Quality PathTracingDLSS::resolve_quality() const {
@@ -288,6 +493,7 @@ void PathTracingDLSS::on_stage_evaluate(sdk::renderer::RenderContext* context, s
     }
 
     ptdlss::UpscaleFrame frame{};
+    frame.token = ptdlss::streamline::frame();
     frame.color = resources[0];
     frame.depth = resources[1];
     frame.motion = resources[2];
@@ -313,56 +519,21 @@ void PathTracingDLSS::on_stage_evaluate(sdk::renderer::RenderContext* context, s
     options.performancePreset = preset;
     options.ultraPerformancePreset = preset;
 
-    // glm matrices (column vectors, column-major) have the same bytes as Streamline's (row vectors, row-major).
-    const auto to_sl = [](const Matrix4x4f& m) {
-        sl::float4x4 out{};
-        memcpy(&out, &m, sizeof(out));
-        return out;
-    };
+    const auto constants = make_constants(scene, inputs.width, inputs.height,
+        {inputs.motion_scale.x * m_dev_motion_scale_x->value(), inputs.motion_scale.y * m_dev_motion_scale_y->value()},
+        {inputs.jitter.value_or(m_jitter).x * m_dev_jitter_scale_x->value(), inputs.jitter.value_or(m_jitter).y * m_dev_jitter_scale_y->value()}, inputs.reset);
 
-    // Camera data without the jitter.
-    const auto info = scene->get_jitter_disable_scene_info();
-
-    if (info == nullptr) {
+    if (!constants) {
         return;
     }
 
-    const auto& projection = info->projection_matrix;
-    const auto clip_to_prev_clip = info->old_view_projection_matrix * info->inverse_view_projection_matrix;
-    const auto& camera = info->inverse_view_matrix;
-
-    auto& constants = frame.constants;
-    constants.cameraViewToClip = to_sl(projection);
-    constants.clipToCameraView = to_sl(info->inverse_projection_matrix);
-    constants.clipToPrevClip = to_sl(clip_to_prev_clip);
-    constants.prevClipToClip = to_sl(glm::inverse(clip_to_prev_clip));
-    const auto jitter = inputs.jitter.value_or(m_jitter);
-    constants.jitterOffset = {jitter.x * m_dev_jitter_scale_x->value(), jitter.y * m_dev_jitter_scale_y->value()};
-    // Streamline wants motion as a fraction of the image.
-    constants.mvecScale = {inputs.motion_scale.x * m_dev_motion_scale_x->value() / (float)inputs.width,
-        inputs.motion_scale.y * m_dev_motion_scale_y->value() / (float)inputs.height};
-    constants.cameraPinholeOffset = {0.0f, 0.0f};
-    constants.cameraRight = {camera[0][0], camera[0][1], camera[0][2]};
-    constants.cameraUp = {camera[1][0], camera[1][1], camera[1][2]};
-    constants.cameraFwd = {-camera[2][0], -camera[2][1], -camera[2][2]};
-    constants.cameraPos = {camera[3][0], camera[3][1], camera[3][2]};
-    constants.cameraNear = m_near;
-    constants.cameraFar = m_far;
-    constants.cameraFOV = 2.0f * std::atan(1.0f / projection[1][1]);
-    constants.cameraAspectRatio = projection[1][1] / projection[0][0];
-    constants.motionVectorsInvalidValue = 0.0f;
-    constants.depthInverted = sl::Boolean::eTrue;
-    constants.cameraMotionIncluded = sl::Boolean::eTrue;
-    constants.motionVectors3D = sl::Boolean::eFalse;
-    constants.reset = inputs.reset != 0 ? sl::Boolean::eTrue : sl::Boolean::eFalse;
-    constants.orthographicProjection = sl::Boolean::eFalse;
-    constants.motionVectorsDilated = sl::Boolean::eFalse;
-    constants.motionVectorsJittered = sl::Boolean::eFalse;
+    frame.constants = *constants;
 
 #ifdef DEVELOPER
     if (m_dev_log_motion->value()) {
         // Where the point at the screen centre was last frame, far away so only camera rotation counts.
-        const auto previous = clip_to_prev_clip * Vector4f{0.0f, 0.0f, 0.0001f, 1.0f};
+        const auto info = scene->get_jitter_disable_scene_info();
+        const auto previous = info->old_view_projection_matrix * info->inverse_view_projection_matrix * Vector4f{0.0f, 0.0f, 0.0001f, 1.0f};
         frame.log_motion = true;
         frame.expected_motion[0] = previous.x / previous.w;
         frame.expected_motion[1] = previous.y / previous.w;
@@ -370,7 +541,7 @@ void PathTracingDLSS::on_stage_evaluate(sdk::renderer::RenderContext* context, s
 
     if (static uint32_t frames{}; frames++ % 240 < 4) {
         spdlog::info("[PathTracingDLSS] frame {}: {}x{} -> {}x{} jitter ({}, {}) reset {} in place {}", frames, inputs.width, inputs.height,
-            output_desc->width, output_desc->height, constants.jitterOffset.x, constants.jitterOffset.y, inputs.reset, in_place);
+            output_desc->width, output_desc->height, constants->jitterOffset.x, constants->jitterOffset.y, inputs.reset, in_place);
     }
 #endif
 
@@ -382,12 +553,12 @@ void PathTracingDLSS::on_stage_evaluate(sdk::renderer::RenderContext* context, s
     for (size_t i = in_place ? 1 : 0; i < 4; ++i) {
         if (textures[i] != nullptr) {
             context->copy_texture(placeholders[i], textures[i]);
-            ptdlss::CmdListHook::push({native(placeholders[i]), resources[i]});
+            ptdlss::CmdListHook::push({m_frame_index, native(placeholders[i]), resources[i]});
         }
     }
 
     context->copy_texture(inputs.output, placeholders[4]);
-    ptdlss::CmdListHook::push({resources[4], native(placeholders[4]), [this, frame](ID3D12GraphicsCommandList* list) { m_upscaler.evaluate(list, frame); }});
+    ptdlss::CmdListHook::push({m_frame_index, resources[4], native(placeholders[4]), [this, frame](ID3D12GraphicsCommandList* list) { m_upscaler.evaluate(list, frame); }});
 }
 
 void PathTracingDLSS::poll_command_file() {

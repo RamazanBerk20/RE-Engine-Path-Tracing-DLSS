@@ -26,15 +26,14 @@ D3D12Hook::~D3D12Hook() {
 }
 
 void* D3D12Hook::Streamline::link_swapchain_to_cmd_queue(void* rcx, void* rdx, void* r8, void* r9) {
-    if (g_inside_d3d12_hook) {
-        spdlog::info("[Streamline] linkSwapchainToCmdQueue: {:x} (inside D3D12 hook)", (uintptr_t)_ReturnAddress());
+    // The game can get here while it creates its swapchain, before the framework object exists (its constructor
+    // waits for the game's first frame, which needs that swapchain). Nothing is hooked yet then, so there is
+    // nothing to take down and put back.
+    if (g_inside_d3d12_hook || g_framework == nullptr) {
+        spdlog::info("[Streamline] linkSwapchainToCmdQueue: {:x} (passed through)", (uintptr_t)_ReturnAddress());
 
         auto& hook = D3D12Hook::s_streamline.link_swapchain_to_cmd_queue_hook;
         return hook->get_original<decltype(link_swapchain_to_cmd_queue)>()(rcx, rdx, r8, r9);
-    }
-
-    while (g_framework == nullptr) {
-        std::this_thread::yield();
     }
 
     std::scoped_lock _{g_framework->get_hook_monitor_mutex()};

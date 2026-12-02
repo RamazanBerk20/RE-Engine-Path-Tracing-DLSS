@@ -3,7 +3,6 @@
 #include <utility/Profiler.hpp>
 
 #include "../VR.hpp"
-#include "../TemporalUpscaler.hpp"
 
 #include <../../directxtk12-src/Inc/ResourceUploadBatch.h>
 #include <../../directxtk12-src/Inc/RenderTargetState.h>
@@ -167,13 +166,8 @@ vr::EVRCompositorError D3D12Component::on_frame(VR* vr) {
                     }
 
                     if (m_backbuffer_is_8bit) {
-                        if (!TemporalUpscaler::get()->ready()) {
-                            m_openxr.copy(0, vr->m_multipass.eye_textures[0].Get(), nullptr, D3D12_RESOURCE_STATE_COPY_DEST);
-                            m_openxr.copy(1, vr->m_multipass.eye_textures[1].Get(), nullptr, D3D12_RESOURCE_STATE_COPY_DEST);
-                        } else {
-                            m_openxr.copy(0, vr->m_multipass.eye_textures[0].Get(), nullptr, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-                            m_openxr.copy(1, vr->m_multipass.eye_textures[1].Get(), nullptr, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-                        }
+                        m_openxr.copy(0, vr->m_multipass.eye_textures[0].Get(), nullptr, D3D12_RESOURCE_STATE_COPY_DEST);
+                        m_openxr.copy(1, vr->m_multipass.eye_textures[1].Get(), nullptr, D3D12_RESOURCE_STATE_COPY_DEST);
                     } else {
                         // Both record into the list directly, so they must respect its open state.
                         auto copy_eye_fn = [&](uint32_t eye, d3d12::CommandContext& ctx, d3d12::TextureContext& dst,
@@ -197,13 +191,8 @@ vr::EVRCompositorError D3D12Component::on_frame(VR* vr) {
                             copy_eye_fn(1, ctx, dst, src_state, dst_state);
                         };
 
-                        if (!TemporalUpscaler::get()->ready()) {
-                            m_openxr.copy(0, ctx0.texture.Get(), nullptr, D3D12_RESOURCE_STATE_COPY_DEST, copy0fn);
-                            m_openxr.copy(1, ctx1.texture.Get(), nullptr, D3D12_RESOURCE_STATE_COPY_DEST, copy1fn);
-                        } else {
-                            m_openxr.copy(0, ctx0.texture.Get(), nullptr, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, copy0fn);
-                            m_openxr.copy(1, ctx1.texture.Get(), nullptr, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, copy1fn);
-                        }
+                        m_openxr.copy(0, ctx0.texture.Get(), nullptr, D3D12_RESOURCE_STATE_COPY_DEST, copy0fn);
+                        m_openxr.copy(1, ctx1.texture.Get(), nullptr, D3D12_RESOURCE_STATE_COPY_DEST, copy1fn);
                     }
                 } else {
                     // just copy the backbuffer to both eyes as a fallback
@@ -223,13 +212,8 @@ vr::EVRCompositorError D3D12Component::on_frame(VR* vr) {
         if (runtime->is_openvr()) {
             if (is_multipass) {
                 if (vr->m_multipass.eye_textures[0].Get() != nullptr && vr->m_multipass.eye_textures[1].Get() != nullptr) {
-                    if (!TemporalUpscaler::get()->ready()) {
-                        m_openvr.copy_left(vr->m_multipass.eye_textures[0].Get(), D3D12_RESOURCE_STATE_COPY_DEST);
-                        m_openvr.copy_right(vr->m_multipass.eye_textures[1].Get(), D3D12_RESOURCE_STATE_COPY_DEST);
-                    } else {
-                        m_openvr.copy_left(vr->m_multipass.eye_textures[0].Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-                        m_openvr.copy_right(vr->m_multipass.eye_textures[1].Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-                    }
+                    m_openvr.copy_left(vr->m_multipass.eye_textures[0].Get(), D3D12_RESOURCE_STATE_COPY_DEST);
+                    m_openvr.copy_right(vr->m_multipass.eye_textures[1].Get(), D3D12_RESOURCE_STATE_COPY_DEST);
                 } else {
                     // just copy the backbuffer to both eyes as a fallback
                     m_openvr.copy_left(eye_texture.Get(), eye_texture_state);

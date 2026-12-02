@@ -67,7 +67,6 @@
 
 #include "FirstPerson.hpp"
 #include "ManualFlashlight.hpp"
-#include "TemporalUpscaler.hpp"
 #include "VR.hpp"
 
 bool inside_on_end = false;
@@ -160,17 +159,12 @@ void VR::on_view_get_size(REManagedObject* scene_view, float* result) {
                 g_previous_size = regenny::via::Size{ (float)sdk::via::window_width(window), (float)sdk::via::window_height(window) };
             }
 
-            if (!TemporalUpscaler::get()->activated()) {
-                if (!is_using_multipass()) {
-                    window_width = get_hmd_width();
-                    window_height = get_hmd_height();
-                } else {
-                    window_width = get_hmd_width() + 1;
-                    window_height = get_hmd_height() + 1;
-                }
-            } else {
+            if (!is_using_multipass()) {
                 window_width = get_hmd_width();
                 window_height = get_hmd_height();
+            } else {
+                window_width = get_hmd_width() + 1;
+                window_height = get_hmd_height() + 1;
             }
 
             if (m_is_d3d12 && m_d3d12.is_initialized()) {
@@ -229,25 +223,23 @@ void VR::on_view_get_size(REManagedObject* scene_view, float* result) {
     }
 
     // spoof the size to the HMD's size
-    if (!TemporalUpscaler::get()->activated()) {
-        if (!is_using_multipass()) {
-            if (gi.tdb_ver() < 73) {
-                result[0] = wanted_width;
-                result[1] = wanted_height;
-            } else {
-                // Stupid optimizations cause the game to not use the result variant of this function
-                // but rather update the current scene view's size directly.
-                sdk::via::sv_size_w(scene_view) = wanted_width;
-                sdk::via::sv_size_h(scene_view) = wanted_height;
-            }
+    if (!is_using_multipass()) {
+        if (gi.tdb_ver() < 73) {
+            result[0] = wanted_width;
+            result[1] = wanted_height;
         } else {
-            if (gi.tdb_ver() < 73) {
-                result[0] = wanted_width - 1.0f;
-                result[1] = wanted_height - 1.0f;
-            } else {
-                sdk::via::sv_size_w(scene_view) = wanted_width - 1.0f;
-                sdk::via::sv_size_h(scene_view) = wanted_height - 1.0f;
-            }
+            // Stupid optimizations cause the game to not use the result variant of this function
+            // but rather update the current scene view's size directly.
+            sdk::via::sv_size_w(scene_view) = wanted_width;
+            sdk::via::sv_size_h(scene_view) = wanted_height;
+        }
+    } else {
+        if (gi.tdb_ver() < 73) {
+            result[0] = wanted_width - 1.0f;
+            result[1] = wanted_height - 1.0f;
+        } else {
+            sdk::via::sv_size_w(scene_view) = wanted_width - 1.0f;
+            sdk::via::sv_size_h(scene_view) = wanted_height - 1.0f;
         }
     }
 }
@@ -561,11 +553,6 @@ void VR::on_prepare_output_layer_draw(sdk::renderer::layer::PrepareOutput* layer
         return;
     }
 
-    // We dont need to do anything here if upscaling is being used
-    if (TemporalUpscaler::get()->ready()) {
-        return;
-    }
-    
     auto context = (sdk::renderer::RenderContext*)render_context;
     auto scene_layer = (sdk::renderer::layer::Scene*)layer->get_parent();
 
@@ -689,7 +676,6 @@ void VR::on_scene_layer_update(sdk::renderer::layer::Scene* layer, void* render_
 
     auto& layer_data = m_scene_layer_data[layer];
 
-    const auto is_temporal_upscaler_active = TemporalUpscaler::get()->ready();
     const auto is_multipass = is_using_multipass();
 
     /*uint32_t pass = 0;
@@ -729,10 +715,10 @@ void VR::on_scene_layer_update(sdk::renderer::layer::Scene* layer, void* render_
                 d.scene_info->inverse_view_projection_matrix = glm::inverse(d.scene_info->view_projection_matrix);
             }*/
 
-            if (is_multipass && !is_temporal_upscaler_active) {
+            if (is_multipass) {
                 const auto frame = this->get_game_frame_count();
                 d.post_setup(frame);
-            } else if (!is_temporal_upscaler_active) {
+            } else {
                 // TAA fix
                 d.scene_info->old_view_projection_matrix = d.view_projection_matrix;
             }
@@ -3448,100 +3434,93 @@ void VR::on_end_rendering(void* entry) {
         m_in_render = false;
         inside_on_end = false;
 
-        const auto temporal_upscaler = TemporalUpscaler::get();
+        const auto scene_layers = m_camera_duplicator.get_relevant_scene_layers();
 
-        if (temporal_upscaler->activated()) {
-            m_multipass.eye_textures[0] = (ID3D12Resource*)temporal_upscaler->get_upscaled_texture<void*>(0);
-            m_multipass.eye_textures[1] = (ID3D12Resource*)temporal_upscaler->get_upscaled_texture<void*>(1);
-        } else {
-            const auto scene_layers = m_camera_duplicator.get_relevant_scene_layers();
+        if (scene_layers.size() < 2) {
+            spdlog::warn("VR: on_end_rendering: scene layers are less than 2: {}", scene_layers.size());
+            return;
+        }
 
-            if (scene_layers.size() < 2) {
-                spdlog::warn("VR: on_end_rendering: scene layers are less than 2: {}", scene_layers.size());
-                return;
-            }
+        static auto potype = sdk::find_type_definition("via.render.layer.PrepareOutput")->get_type();
 
-            static auto potype = sdk::find_type_definition("via.render.layer.PrepareOutput")->get_type();
+        std::array<sdk::renderer::layer::PrepareOutput**, 2> prepare_output_layers{
+            (sdk::renderer::layer::PrepareOutput**)scene_layers[0]->find_layer(potype),
+            (sdk::renderer::layer::PrepareOutput**)scene_layers[1]->find_layer(potype)
+        };
 
-            std::array<sdk::renderer::layer::PrepareOutput**, 2> prepare_output_layers{
-                (sdk::renderer::layer::PrepareOutput**)scene_layers[0]->find_layer(potype),
-                (sdk::renderer::layer::PrepareOutput**)scene_layers[1]->find_layer(potype)
-            };
+        if (prepare_output_layers[0] == nullptr || prepare_output_layers[1] == nullptr) {
+            spdlog::warn("VR: on_end_rendering: prepare output layers are null: {:x} {:x}", (uintptr_t)prepare_output_layers[0], (uintptr_t)prepare_output_layers[1]);
+            return;
+        }
 
-            if (prepare_output_layers[0] == nullptr || prepare_output_layers[1] == nullptr) {
-                spdlog::warn("VR: on_end_rendering: prepare output layers are null: {:x} {:x}", (uintptr_t)prepare_output_layers[0], (uintptr_t)prepare_output_layers[1]);
-                return;
-            }
+        std::array<sdk::renderer::TargetState*, 2> output_states{
+            (*prepare_output_layers[0])->get_output_state(),
+            (*prepare_output_layers[1])->get_output_state()
+        };
 
-            std::array<sdk::renderer::TargetState*, 2> output_states{
-                (*prepare_output_layers[0])->get_output_state(),
-                (*prepare_output_layers[1])->get_output_state()
-            };
+        if (output_states[0] == nullptr || output_states[1] == nullptr) {
+            spdlog::warn("VR: on_end_rendering: output states are null: {:x} {:x}", (uintptr_t)output_states[0], (uintptr_t)output_states[1]);
+            return;
+        }
 
-            if (output_states[0] == nullptr || output_states[1] == nullptr) {
-                spdlog::warn("VR: on_end_rendering: output states are null: {:x} {:x}", (uintptr_t)output_states[0], (uintptr_t)output_states[1]);
-                return;
-            }
+        if (g_framework->is_dx12()) {
+            bool force_reset = false;
 
-            if (g_framework->is_dx12()) {
-                bool force_reset = false;
+            if (m_multipass.allocated_size[0] != get_hmd_width() || m_multipass.allocated_size[1] != get_hmd_height()) {
+                const auto rtv0 = output_states[0]->get_rtv(0);
+                const auto rtv1 = output_states[1]->get_rtv(0);
 
-                if (m_multipass.allocated_size[0] != get_hmd_width() || m_multipass.allocated_size[1] != get_hmd_height()) {
-                    const auto rtv0 = output_states[0]->get_rtv(0);
-                    const auto rtv1 = output_states[1]->get_rtv(0);
+                if (rtv0 != nullptr && rtv1 != nullptr) {
+                    const auto tex0 = rtv0->get_texture_d3d12();
+                    const auto tex1 = rtv1->get_texture_d3d12();
 
-                    if (rtv0 != nullptr && rtv1 != nullptr) {
-                        const auto tex0 = rtv0->get_texture_d3d12();
-                        const auto tex1 = rtv1->get_texture_d3d12();
+                    if (tex0 != nullptr && tex1 != nullptr) {
+                        m_multipass.native_res_copies[0] = tex0->clone();
+                        m_multipass.native_res_copies[1] = tex1->clone();
 
-                        if (tex0 != nullptr && tex1 != nullptr) {
-                            m_multipass.native_res_copies[0] = tex0->clone();
-                            m_multipass.native_res_copies[1] = tex1->clone();
+                        m_multipass.allocated_size[0] = get_hmd_width();
+                        m_multipass.allocated_size[1] = get_hmd_height();
 
-                            m_multipass.allocated_size[0] = get_hmd_width();
-                            m_multipass.allocated_size[1] = get_hmd_height();
+                        force_reset = true;
 
-                            force_reset = true;
-
-                            spdlog::info("Allocated native res copies");
-                        } else {
-                            spdlog::warn("VR: on_end_rendering: texs are null: {:x} {:x}", (uintptr_t)tex0.get(), (uintptr_t)tex1.get());
-                        }
+                        spdlog::info("Allocated native res copies");
                     } else {
-                        spdlog::warn("VR: on_end_rendering: rtvs are null: {:x} {:x}", (uintptr_t)rtv0.get(), (uintptr_t)rtv1.get());
+                        spdlog::warn("VR: on_end_rendering: texs are null: {:x} {:x}", (uintptr_t)tex0.get(), (uintptr_t)tex1.get());
                     }
+                } else {
+                    spdlog::warn("VR: on_end_rendering: rtvs are null: {:x} {:x}", (uintptr_t)rtv0.get(), (uintptr_t)rtv1.get());
                 }
-
-                if (m_multipass.native_res_copies[0] != nullptr) {
-                    const auto container = m_multipass.native_res_copies[0]->get_d3d12_resource_container();
-
-                    if (container != nullptr) {
-                        m_multipass.eye_textures[0] = container->get_native_resource();
-
-                        if (m_multipass.eye_textures[0] == nullptr) {
-                            spdlog::warn("VR: on_end_rendering: eye texture 0 is null");
-                        }
-                    }
-                }
-                
-                if (m_multipass.native_res_copies[1] != nullptr) {
-                    const auto container = m_multipass.native_res_copies[1]->get_d3d12_resource_container();
-
-                    if (container != nullptr) {
-                        m_multipass.eye_textures[1] = container->get_native_resource();
-
-                        if (m_multipass.eye_textures[1] == nullptr) {
-                            spdlog::warn("VR: on_end_rendering: eye texture 1 is null");
-                        }
-                    }
-                }
-
-                if (force_reset) {
-                    m_d3d12.force_reset();
-                }
-            } else {
-                // TODO!
             }
+
+            if (m_multipass.native_res_copies[0] != nullptr) {
+                const auto container = m_multipass.native_res_copies[0]->get_d3d12_resource_container();
+
+                if (container != nullptr) {
+                    m_multipass.eye_textures[0] = container->get_native_resource();
+
+                    if (m_multipass.eye_textures[0] == nullptr) {
+                        spdlog::warn("VR: on_end_rendering: eye texture 0 is null");
+                    }
+                }
+            }
+            
+            if (m_multipass.native_res_copies[1] != nullptr) {
+                const auto container = m_multipass.native_res_copies[1]->get_d3d12_resource_container();
+
+                if (container != nullptr) {
+                    m_multipass.eye_textures[1] = container->get_native_resource();
+
+                    if (m_multipass.eye_textures[1] == nullptr) {
+                        spdlog::warn("VR: on_end_rendering: eye texture 1 is null");
+                    }
+                }
+            }
+
+            if (force_reset) {
+                m_d3d12.force_reset();
+            }
+        } else {
+            // TODO!
         }
 
         return;

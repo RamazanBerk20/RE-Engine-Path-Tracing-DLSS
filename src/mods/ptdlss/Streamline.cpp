@@ -1,5 +1,9 @@
+#include <atomic>
+#include <chrono>
+#include <deque>
 #include <filesystem>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 
 #include <dxgi1_4.h>
@@ -23,6 +27,15 @@ bool g_initialized{};
 bool g_attached{};
 std::unordered_map<sl::Feature, bool> g_supported{};
 
+std::atomic<sl::FrameToken*> g_frame{};
+std::mutex g_present_frames_mutex{};
+std::deque<sl::FrameToken*> g_present_frames{}; // frames ready for Frame Generation, oldest first
+
+std::mutex g_frame_generation_mutex{};
+FrameGeneration g_frame_generation_request{};
+bool g_frame_generation_dirty{true};
+FrameGenerationInfo g_frame_generation_info{};
+
 // Identifies this mod to NGX. Any fixed GUID works for an application without an NVIDIA-assigned id.
 constexpr auto PROJECT_ID = "adbfbfa5-8fe4-4e78-805e-bf3bdd432e4d";
 
@@ -31,6 +44,33 @@ void on_log(sl::LogType type, const char* msg) {
 
     while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) {
         text.remove_suffix(1);
+    }
+
+    // Streamline prefixes every line with "[time][streamline][level][tid][uptime]"; the message starts after it.
+    for (auto i = 0; i < 5 && text.starts_with('['); ++i) {
+        const auto end = text.find(']');
+
+        if (end == std::string_view::npos) {
+            break;
+        }
+
+        text.remove_prefix(end + 1);
+    }
+
+    // Some messages repeat every frame (driver calls Proton does not implement, for one). Each distinct message
+    // is let through once a minute.
+    {
+        static std::mutex mutex{};
+        static std::unordered_map<size_t, std::chrono::steady_clock::time_point> last_logged{};
+        const auto now = std::chrono::steady_clock::now();
+        std::scoped_lock _{mutex};
+        auto& last = last_logged[std::hash<std::string_view>{}(text)];
+
+        if (last != std::chrono::steady_clock::time_point{} && now - last < std::chrono::minutes{1}) {
+            return;
+        }
+
+        last = now;
     }
 
     switch (type) {
@@ -114,6 +154,109 @@ template <typename T> T* upgrade_factory(T* factory) {
     return (T*)proxy;
 }
 
+std::unique_ptr<PointerHook> g_present_hook{};
+
+// Frame Generation options may only change on the thread that presents, between two Present calls.
+// `has_inputs`: the frame about to be presented came with depth and motion vectors. Menus, videos and loading
+// screens do not, and are presented as they are.
+void update_frame_generation(bool has_inputs) {
+    if (!is_supported(sl::kFeatureDLSS_G)) {
+        return;
+    }
+
+    std::scoped_lock _{g_frame_generation_mutex};
+
+    static uint32_t presents_without_inputs{};
+    static bool paused{};
+    presents_without_inputs = has_inputs ? 0 : presents_without_inputs + 1;
+
+    // A single late frame is not a menu.
+    if (const auto pause = presents_without_inputs > 3; pause != paused) {
+        paused = pause;
+        g_frame_generation_dirty = true;
+    }
+
+    static uint32_t presents{};
+
+    // The state rarely changes; asking for it resets Streamline's presented-frame counter, so not every frame.
+    if (presents++ % 30 == 0) {
+        sl::DLSSGState state{};
+
+        if (slDLSSGGetState(FRAME_GENERATION_VIEWPORT, state, nullptr) == sl::Result::eOk) {
+            g_frame_generation_info = {state.numFramesToGenerateMax, state.bIsDynamicMFGSupported == sl::Boolean::eTrue, (uint32_t)state.status};
+        }
+    }
+
+    if (!g_frame_generation_dirty) {
+        return;
+    }
+
+    const auto& request = g_frame_generation_request;
+    const auto& info = g_frame_generation_info;
+
+    sl::DLSSGOptions options{};
+    // Memory is kept while off so that turning it back on does not hitch.
+    options.flags = sl::DLSSGFlags::eRetainResourcesWhenOff;
+
+    if (request.enabled && !paused) {
+        options.mode = request.dynamic && info.dynamic_supported ? sl::DLSSGMode::eDynamic : sl::DLSSGMode::eOn;
+        options.numFramesToGenerate = std::clamp<uint32_t>(request.generated_frames, 1, std::max<uint32_t>(info.max_generated_frames, 1));
+        options.dynamicTargetFrameRate = 0.0f; // the display's refresh rate
+    }
+
+    if (const auto result = slDLSSGSetOptions(FRAME_GENERATION_VIEWPORT, options); result != sl::Result::eOk) {
+        spdlog::error("[Streamline] slDLSSGSetOptions failed: {}", sl::getResultAsStr(result));
+    } else {
+        spdlog::info("[Streamline] Frame Generation mode {} generated frames {} (max {}){}", (uint32_t)options.mode, options.numFramesToGenerate,
+            info.max_generated_frames, paused ? ", paused: no scene in this frame" : "");
+    }
+
+    g_frame_generation_dirty = false;
+}
+
+// IDXGISwapChain::Present of Streamline's swapchain, i.e. the game's own call.
+HRESULT STDMETHODCALLTYPE present_hook(IDXGISwapChain* swapchain, UINT sync_interval, UINT flags) {
+    const auto original = g_present_hook->get_original<decltype(&present_hook)>();
+
+    if (!g_attached || (flags & DXGI_PRESENT_TEST) != 0) {
+        return original(swapchain, sync_interval, flags);
+    }
+
+    auto token = g_frame.load();
+    auto has_inputs = false;
+
+    {
+        std::scoped_lock _{g_present_frames_mutex};
+
+        if (!g_present_frames.empty()) {
+            token = g_present_frames.front();
+            g_present_frames.pop_front();
+            has_inputs = true;
+        }
+    }
+
+    update_frame_generation(has_inputs);
+
+    if (token == nullptr) {
+        return original(swapchain, sync_interval, flags);
+    }
+
+    slPCLSetMarker(sl::PCLMarker::ePresentStart, *token);
+    const auto result = original(swapchain, sync_interval, flags);
+    slPCLSetMarker(sl::PCLMarker::ePresentEnd, *token);
+    return result;
+}
+
+void hook_present(IUnknown* swapchain) {
+    if (swapchain == nullptr || g_present_hook != nullptr) {
+        return;
+    }
+
+    // Streamline's swapchain class has one vtable; the game presents through slot 8.
+    const auto vtable = *(void***)swapchain;
+    g_present_hook = std::make_unique<PointerHook>(&vtable[8], (void*)&present_hook);
+}
+
 // IDXGIFactory::CreateSwapChain
 HRESULT STDMETHODCALLTYPE create_swapchain_hook(IDXGIFactory* factory, IUnknown* queue, DXGI_SWAP_CHAIN_DESC* desc, IDXGISwapChain** swapchain) {
     if (desc != nullptr && wants_streamline_swapchain(queue, desc->OutputWindow)) {
@@ -123,6 +266,11 @@ HRESULT STDMETHODCALLTYPE create_swapchain_hook(IDXGIFactory* factory, IUnknown*
             g_inside_streamline = false;
             proxy->Release();
             spdlog::info("[Streamline] Created the game's swapchain (CreateSwapChain): {:x}", (uint32_t)result);
+
+            if (SUCCEEDED(result)) {
+                hook_present(*swapchain);
+            }
+
             return result;
         }
     }
@@ -140,6 +288,11 @@ HRESULT STDMETHODCALLTYPE create_swapchain_for_hwnd_hook(IDXGIFactory2* factory,
             g_inside_streamline = false;
             proxy->Release();
             spdlog::info("[Streamline] Created the game's swapchain (CreateSwapChainForHwnd): {:x}", (uint32_t)result);
+
+            if (SUCCEEDED(result)) {
+                hook_present(*swapchain);
+            }
+
             return result;
         }
     }
@@ -259,7 +412,7 @@ bool init() {
 
     static const auto plugin_dir = dir.wstring();
     static const wchar_t* plugin_dirs[]{plugin_dir.c_str()};
-    static const sl::Feature features[]{sl::kFeatureDLSS};
+    static const sl::Feature features[]{sl::kFeatureDLSS, sl::kFeatureDLSS_RR, sl::kFeatureDLSS_G, sl::kFeatureReflex, sl::kFeaturePCL};
 
     sl::Preferences pref{};
     pref.logLevel = sl::LogLevel::eDefault;
@@ -304,7 +457,7 @@ bool attach(ID3D12Device* device) {
     adapter.deviceLUID = (uint8_t*)&luid;
     adapter.deviceLUIDSizeInBytes = sizeof(luid);
 
-    for (const auto feature : {sl::kFeatureDLSS}) {
+    for (const auto feature : {sl::kFeatureDLSS, sl::kFeatureDLSS_RR, sl::kFeatureDLSS_G, sl::kFeatureReflex, sl::kFeaturePCL}) {
         const auto result = slIsFeatureSupported(feature, adapter);
         g_supported[feature] = result == sl::Result::eOk;
         spdlog::info("[Streamline] Feature {}: {}", (uint32_t)feature, sl::getResultAsStr(result));
@@ -323,13 +476,85 @@ bool is_supported(sl::Feature feature) {
     return it != g_supported.end() && it->second;
 }
 
-sl::FrameToken* begin_frame() {
+void begin_frame() {
     sl::FrameToken* token{};
 
     if (!g_attached || slGetNewFrameToken(token) != sl::Result::eOk) {
-        return nullptr;
+        return;
     }
 
-    return token;
+    // Both are meant to be called every frame whether or not Reflex is on.
+    slReflexSleep(*token);
+    slPCLSetMarker(sl::PCLMarker::eSimulationStart, *token);
+    g_frame = token;
+}
+
+sl::FrameToken* frame() {
+    return g_frame;
+}
+
+void set_marker(sl::PCLMarker marker) {
+    if (const auto token = g_frame.load(); token != nullptr) {
+        slPCLSetMarker(marker, *token);
+    }
+}
+
+void queue_present_frame(sl::FrameToken* frame) {
+    std::scoped_lock _{g_present_frames_mutex};
+
+    // More than a few waiting means presents stopped consuming them (a loading screen, a minimised window).
+    if (g_present_frames.size() >= 4) {
+        g_present_frames.pop_front();
+    }
+
+    g_present_frames.push_back(frame);
+}
+
+void set_reflex(sl::ReflexMode mode) {
+    static std::optional<sl::ReflexMode> current{};
+
+    if (!is_supported(sl::kFeatureReflex) || current == mode) {
+        return;
+    }
+
+    sl::ReflexOptions options{};
+    options.mode = mode;
+
+    if (const auto result = slReflexSetOptions(options); result != sl::Result::eOk) {
+        spdlog::error("[Streamline] slReflexSetOptions failed: {}", sl::getResultAsStr(result));
+        return;
+    }
+
+    spdlog::info("[Streamline] Reflex mode {}", (uint32_t)mode);
+    current = mode;
+}
+
+bool is_reflex_available() {
+    static std::optional<bool> available{};
+
+    if (!available && is_supported(sl::kFeatureReflex)) {
+        sl::ReflexState state{};
+
+        if (slReflexGetState(state) == sl::Result::eOk) {
+            available = state.lowLatencyAvailable;
+        }
+    }
+
+    return available.value_or(false);
+}
+
+void set_frame_generation(const FrameGeneration& request) {
+    std::scoped_lock _{g_frame_generation_mutex};
+    auto& current = g_frame_generation_request;
+
+    if (current.enabled != request.enabled || current.dynamic != request.dynamic || current.generated_frames != request.generated_frames) {
+        current = request;
+        g_frame_generation_dirty = true;
+    }
+}
+
+FrameGenerationInfo frame_generation_info() {
+    std::scoped_lock _{g_frame_generation_mutex};
+    return g_frame_generation_info;
 }
 } // namespace ptdlss::streamline

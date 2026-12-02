@@ -168,8 +168,7 @@ void Upscaler::evaluate(ID3D12GraphicsCommandList* list, const UpscaleFrame& fra
             frame.render_height, frame.options.outputWidth, frame.options.outputHeight);
     }
 
-    // A token per evaluated frame; constants and tags below belong to it.
-    const auto token = streamline::begin_frame();
+    const auto token = frame.token;
 
     if (token == nullptr) {
         return;

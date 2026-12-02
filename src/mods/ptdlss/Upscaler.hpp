@@ -23,6 +23,7 @@ struct UpscaleFrame {
     uint32_t render_width{};
     uint32_t render_height{};
 
+    sl::FrameToken* token{}; // the game frame this belongs to
     sl::Constants constants{};
     sl::DLSSOptions options{};
 

@@ -42,14 +42,18 @@ if [ ! -f "$HASH_FILE" ]; then
 EOF
 fi
 
-if [ ! -f "$BUILD/build.ninja" ]; then
+# Configure when there is no build yet, or when it predates the compiler launcher.
+if [ ! -f "$BUILD/build.ninja" ] || ! grep -qs "^CMAKE_CXX_COMPILER_LAUNCHER" "$BUILD/CMakeCache.txt"; then
     # DIRECTX_ARCH: DirectXTK(12) only auto-detect the arch from Visual Studio generator platforms.
+    # Launcher: see scripts/cl-launcher.sh (keeps incremental builds incremental).
     # /Z7 instead of CMake's default /Zi: debug info goes into the .obj files, so parallel
     # cl.exe processes never need mspdbsrv.exe (unreliable under Wine). The linker still writes a .pdb.
     cmake -S "$ROOT" -B "$BUILD" -G Ninja \
         -DCMAKE_TOOLCHAIN_FILE="$MSVC_ROOT/cmake/toolchain-x64.cmake" \
         -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
         -DDIRECTX_ARCH=x64 \
+        -DCMAKE_C_COMPILER_LAUNCHER="$ROOT/scripts/cl-launcher.sh" \
+        -DCMAKE_CXX_COMPILER_LAUNCHER="$ROOT/scripts/cl-launcher.sh" \
         "-DCMAKE_C_FLAGS_RELWITHDEBINFO=/Z7 /O2 /Ob1 /DNDEBUG" \
         "-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=/Z7 /O2 /Ob1 /DNDEBUG"
 fi

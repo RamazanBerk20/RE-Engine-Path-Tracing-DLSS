@@ -21,6 +21,9 @@ public:
     using Callback = std::function<void(ID3D12GraphicsCommandList* list)>;
 
     struct Marker {
+        // The game frame the marker was recorded in. A frame's markers can reach the command lists in any
+        // order (the engine translates a frame on several threads), frames themselves arrive in order.
+        uint64_t frame{};
         ID3D12Resource* dst{};
         ID3D12Resource* src{};
         // Empty for a marker that only exists to make the engine put src and dst into the copy states.
@@ -34,8 +37,8 @@ public:
     // so it only needs to exist, at any size.
     static void add_placeholder(ID3D12Resource* resource);
 
-    // Markers are matched in the order they were pushed (frames are recorded in order).
-    // One side of every marker must be a placeholder.
+    // One side of every marker must be a placeholder. When the same copy is pending for several frames the
+    // oldest is matched, and markers left over from frames before it are dropped.
     static void push(Marker marker);
 };
 } // namespace ptdlss

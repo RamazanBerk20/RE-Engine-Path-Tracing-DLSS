@@ -185,9 +185,11 @@ bool on_copy(List* list, ID3D12Resource* dst, ID3D12Resource* src, uint32_t dst_
             return true;
         }
 
-        // Anything pushed before the match belongs to a frame whose copies never reached a command list.
+        // What is still pending from earlier frames never reached a command list.
+        const auto frame = it->frame;
         callback = std::move(it->callback);
-        g_markers.erase(g_markers.begin(), it + 1);
+        g_markers.erase(it);
+        std::erase_if(g_markers, [&](const auto& marker) { return marker.frame < frame; });
     }
 
     if (callback) {
