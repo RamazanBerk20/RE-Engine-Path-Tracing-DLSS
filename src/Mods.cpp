@@ -21,6 +21,7 @@
 #include "mods/FaultyFileDetector.hpp"
 #include "mods/vr/games/RE8VR.hpp"
 #include "mods/TemporalUpscaler.hpp"
+#include "mods/PathTracingDLSS.hpp"
 
 #include "Mods.hpp"
 
@@ -59,6 +60,7 @@ Mods::Mods() {
     // All games!!!
     m_mods.emplace_back(Camera::get());
     m_mods.emplace_back(Graphics::get());
+    m_mods.emplace_back(PathTracingDLSS::get());
 
     {
         const auto& gi = sdk::GameIdentity::get();

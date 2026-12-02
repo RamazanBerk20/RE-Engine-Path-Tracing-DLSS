@@ -33,10 +33,13 @@ project(reframework
 	LANGUAGES
 		CXX
 		C
-		CSharp
 )
 
-include(CSharpUtilities)
+# C# is only supported by Visual Studio generators; enable it there only so Ninja (e.g. msvc-wine on Linux) works.
+if(CMAKE_GENERATOR MATCHES "Visual Studio")
+    enable_language(CSharp)
+    include(CSharpUtilities)
+endif()
 
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} /MP")
@@ -102,6 +105,13 @@ FetchContent_Declare(openxr
 )
 FetchContent_MakeAvailable(openxr)
 
+if(NOT CMAKE_HOST_WIN32)
+    # DirectXTK(12) run CompileShaders.cmd through the host shell, which cannot work off Windows.
+    # Use prebuilt shaders there instead (compiled under Wine in directxtk12's cmake-after).
+    set(USE_PREBUILT_SHADERS ON)
+    set(COMPILED_SHADERS "Src/Shaders/Compiled") # relative: resolved inside each DirectXTK source dir
+endif()
+
 message(STATUS "Fetching directxtk (f5026eb34e7053b1aff325d38db107703f394974)...")
 FetchContent_Declare(directxtk
 	GIT_REPOSITORY
@@ -119,6 +129,30 @@ FetchContent_Declare(directxtk12
 		be5dfc7e391aefaa4eeab8e8a08f7e2669e56cbb
 )
 FetchContent_MakeAvailable(directxtk12)
+
+if(NOT CMAKE_HOST_WIN32)
+    # Compile the DirectXTK(12) shaders under Wine with the Windows SDK's fxc.exe and its native d3dcompiler_47.
+    get_filename_component(REF_MSVC_ROOT "${CMAKE_CXX_COMPILER}/../../.." ABSOLUTE)
+    file(GLOB REF_FXC_HINTS "${REF_MSVC_ROOT}/kits/10/bin/*/x64")
+    find_program(REF_FXC fxc.exe HINTS ${REF_FXC_HINTS} REQUIRED)
+    get_filename_component(REF_FXC_DIR "${REF_FXC}" DIRECTORY)
+    foreach(dxtk_shaders "${directxtk_SOURCE_DIR}/Src/Shaders" "${directxtk12_SOURCE_DIR}/Src/Shaders")
+        if(NOT EXISTS "${dxtk_shaders}/Compiled/SpriteEffect_SpriteVertexShader.inc")
+            message(STATUS "Compiling shaders in ${dxtk_shaders} under Wine...")
+            execute_process(
+                COMMAND ${CMAKE_COMMAND} -E env "WINEPATH=Z:${REF_FXC_DIR}" WINEDLLOVERRIDES=d3dcompiler_47=n wine cmd /c CompileShaders.cmd
+                WORKING_DIRECTORY "${dxtk_shaders}"
+                OUTPUT_FILE "${dxtk_shaders}/compileshaders.log"
+                ERROR_FILE "${dxtk_shaders}/compileshaders.log"
+                RESULT_VARIABLE dxtk_result
+            )
+            if(NOT dxtk_result EQUAL 0)
+                file(REMOVE_RECURSE "${dxtk_shaders}/Compiled")
+                message(FATAL_ERROR "Shader compilation failed, see ${dxtk_shaders}/compileshaders.log")
+            endif()
+        endif()
+    endforeach()
+endif()
 
 message(STATUS "Fetching safetyhook (b046e123dc69821f2c375161e0adef3c6d9c9db4)...")
 FetchContent_Declare(safetyhook
@@ -1555,19 +1589,18 @@ endif()
 # Target: REFramework
 if(REF_BUILD_FRAMEWORK AND CMAKE_SIZEOF_VOID_P EQUAL 8) # build-framework
 	set(CMKR_TARGET REFramework)
-	set_source_files_properties(
-	    "src/cimgui/cimgui.cpp"
-	    PROPERTIES COMPILE_DEFINITIONS
-	        "igTreeNode_Str=igTreeNode_Str_cimgui_generated;
-	         igTreeNode_StrStr=igTreeNode_StrStr_cimgui_generated;
-	         igTreeNode_StrStr0=igTreeNode_StrStr0_cimgui_generated;
-	         igTreeNodeV_Str=igTreeNodeV_Str_cimgui_generated;
-	         igTreeNodeEx_Str=igTreeNodeEx_Str_cimgui_generated;
-	         igTreeNodeEx_StrStr=igTreeNodeEx_StrStr_cimgui_generated;
-	         igTreeNodeEx_StrStr0=igTreeNodeEx_StrStr0_cimgui_generated;
-	         igTreeNodeExV_Str=igTreeNodeExV_Str_cimgui_generated;
-	         igCollapsingHeader_TreeNodeFlags=igCollapsingHeader_TreeNodeFlags_cimgui_generated;
-	         igCollapsingHeader_BoolPtr=igCollapsingHeader_BoolPtr_cimgui_generated"
+	# One define per argument: a multi-line quoted list leaks tabs/newlines into build.ninja.
+	set_property(SOURCE "src/cimgui/cimgui.cpp" PROPERTY COMPILE_DEFINITIONS
+	    igTreeNode_Str=igTreeNode_Str_cimgui_generated
+	    igTreeNode_StrStr=igTreeNode_StrStr_cimgui_generated
+	    igTreeNode_StrStr0=igTreeNode_StrStr0_cimgui_generated
+	    igTreeNodeV_Str=igTreeNodeV_Str_cimgui_generated
+	    igTreeNodeEx_Str=igTreeNodeEx_Str_cimgui_generated
+	    igTreeNodeEx_StrStr=igTreeNodeEx_StrStr_cimgui_generated
+	    igTreeNodeEx_StrStr0=igTreeNodeEx_StrStr0_cimgui_generated
+	    igTreeNodeExV_Str=igTreeNodeExV_Str_cimgui_generated
+	    igCollapsingHeader_TreeNodeFlags=igCollapsingHeader_TreeNodeFlags_cimgui_generated
+	    igCollapsingHeader_BoolPtr=igCollapsingHeader_BoolPtr_cimgui_generated
 	)
 
 	set(REFramework_SOURCES
@@ -1628,6 +1661,8 @@ if(REF_BUILD_FRAMEWORK AND CMAKE_SIZEOF_VOID_P EQUAL 8) # build-framework
 		"src/mods/ManualFlashlight.hpp"
 		"src/mods/MethodDatabase.cpp"
 		"src/mods/MethodDatabase.hpp"
+		"src/mods/PathTracingDLSS.cpp"
+		"src/mods/PathTracingDLSS.hpp"
 		"src/mods/PluginLoader.cpp"
 		"src/mods/PluginLoader.hpp"
 		"src/mods/REFrameworkConfig.cpp"
@@ -1648,6 +1683,8 @@ if(REF_BUILD_FRAMEWORK AND CMAKE_SIZEOF_VOID_P EQUAL 8) # build-framework
 		"src/mods/bindings/Json.hpp"
 		"src/mods/bindings/Sdk.cpp"
 		"src/mods/bindings/Sdk.hpp"
+		"src/mods/ptdlss/CmdListHook.cpp"
+		"src/mods/ptdlss/CmdListHook.hpp"
 		"src/mods/spritefonts/Roboto.spritefont.h"
 		"src/mods/tools/ChainViewer.cpp"
 		"src/mods/tools/ChainViewer.hpp"
@@ -1776,6 +1813,8 @@ if(REF_BUILD_FRAMEWORK AND CMAKE_SIZEOF_VOID_P EQUAL 8) # build-framework
 			"${CMAKE_BINARY_DIR}/lib/REFramework"
 	)
 
+	# The .bat steps need a Windows host; on Linux scripts/build-linux.sh writes src/CommitHash.autogenerated and the committed src/shaders/Compiled/*.inc are used.
+	if(CMAKE_HOST_WIN32)
 	add_custom_command(
 	TARGET REFramework PRE_BUILD
 	    COMMAND ${CMAKE_COMMAND} -E echo "Compiling shaders for REFramework..."
@@ -1787,6 +1826,7 @@ add_custom_command(
 	    COMMAND ${CMAKE_COMMAND} -E echo "Generating commit hash..."
 	    COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/MakeCommitHash.bat
 	)
+	endif()
 
 endif()
 # Target: example_plugin
