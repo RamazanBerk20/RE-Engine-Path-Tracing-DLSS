@@ -40,6 +40,10 @@ public:
     // True when post effects (depth of field, motion blur) run after the stage, on the upscaled image.
     virtual bool post_effects_after() const = 0;
 
+    // True when the stage needs the game's own anti-aliasing and upscaler options for itself. Otherwise they
+    // are simply switched off while DLSS runs (see GameSettings).
+    virtual bool uses_game_upscaler() const { return false; }
+
     // True when the engine jitters the camera itself in this mode and reports the offset in StageInputs.
     virtual bool engine_jitters() const { return false; }
 };

@@ -1,0 +1,175 @@
+### 0x1447eeca0 (FSR2 execute: scene+0x490==0x16 check / scene+0x474)
+  0x1447eeca0  95                                       xchg ebp, eax
+  0x1447eeca1  50                                       push rax
+  0x1447eeca2  10 00                                    adc byte [rax], al
+  0x1447eeca4  00 48 8B                                 add byte [rax-0x75], cl
+  0x1447eeca7  C8 E8 33 44                              enter 0x33e8, 0x44
+  0x1447eecab  F3 FF 41 83                              inc dword [rcx-0x7d]
+  0x1447eecaf  BD 90 04 00 00                           mov ebp, 0x490
+  0x1447eecb4  16                                       invalid
+PATTERN: 95 50 10 00 00 48 8B C8 E8 33 44 F3 FF 41 83 BD 90 04 00 00 16
+MATCHES: 1 ['0x1447eeca0']
+### 0x1444806c0 (PostEffect upscale/deinterlace stage)
+  0x1444806c0  40 55                                    push rbp
+  0x1444806c2  53                                       push rbx
+  0x1444806c3  57                                       push rdi
+  0x1444806c4  41 56                                    push r14
+  0x1444806c6  41 57                                    push r15
+  0x1444806c8  48 8B EC                                 mov rbp, rsp
+  0x1444806cb  48 83 EC 60                              sub rsp, 0x60
+  0x1444806cf  C7 45 30 00 00 00 00                     mov dword [rbp+0x30], 0x00
+  0x1444806d6  4C 8B FA                                 mov r15, rdx
+  0x1444806d9  48 8B 1D ?? ?? ?? ??                     mov rbx, qword [0x14d850db0]
+  0x1444806e0  4C 8B F1                                 mov r14, rcx
+  0x1444806e3  0F B6 91 70 04 00 00                     movzx edx, byte [rcx+0x470]
+  0x1444806ea  49 8B F8                                 mov rdi, r8
+  0x1444806ed  48 8B CB                                 mov rcx, rbx
+  0x1444806f0  E8 ?? ?? ?? ??                           call 0x1447e87e0
+  0x1444806f5  84 C0                                    test al, al
+  0x1444806f7  74 1C                                    jz 0x144480715
+  0x1444806f9  4C 8B CF                                 mov r9, rdi
+  0x1444806fc  4D 8B C7                                 mov r8, r15
+  0x1444806ff  49 8B D6                                 mov rdx, r14
+  0x144480702  48 8B CB                                 mov rcx, rbx
+  0x144480705  48 83 C4 60                              add rsp, 0x60
+PATTERN: 40 55 53 57 41 56 41 57 48 8B EC 48 83 EC 60 C7 45 30 00 00 00 00 4C 8B FA 48 8B 1D ?? ?? ?? ?? 4C 8B F1 0F B6 91 70 04 00 00 49 8B F8 48 8B CB E8 ?? ?? ?? ?? 84 C0 74 1C 4C 8B CF 4D 8B C7 49 8B D6 48 8B CB 48 83 C4 60
+MATCHES: 1 ['0x1444806c0']
+### 0x1444824e7 (jitter write in scene camera update)
+  0x1444824e7  0F B6 97 70 04 00 00                     movzx edx, byte [rdi+0x470]
+  0x1444824ee  48 8B CB                                 mov rcx, rbx
+  0x1444824f1  E8 ?? ?? ?? ??                           call 0x1447e8750
+  0x1444824f6  49 8B CC                                 mov rcx, r12
+  0x1444824f9  84 C0                                    test al, al
+  0x1444824fb  0F 84 ?? ?? ?? ??                        jz 0x14448258b
+  0x144482501  42 8D 14 6D 00 00 00 00                  lea edx, qword [r13*2]
+  0x144482509  4C 8D 2D ?? ?? ?? ??                     lea r13, qword [0x14d850dc0]
+  0x144482510  F3 41 0F 10 4C 95 00                     movss xmm1, dword [r13+rdx*4]
+  0x144482517  8D 42 01                                 lea eax, qword [rdx+0x01]
+  0x14448251a  F3 41 0F 10 44 85 00                     movss xmm0, dword [r13+rax*4]
+  0x144482521  F3 0F 11 8F 78 04 00 00                  movss dword [rdi+0x478], xmm1
+  0x144482529  F3 0F 11 87 7C 04 00 00                  movss dword [rdi+0x47c], xmm0
+  0x144482531  E8 ?? ?? ?? ??                           call 0x14468f790
+PATTERN: 0F B6 97 70 04 00 00 48 8B CB E8 ?? ?? ?? ?? 49 8B CC 84 C0 0F 84 ?? ?? ?? ?? 42 8D 14 6D 00 00 00 00 4C 8D 2D ?? ?? ?? ?? F3 41 0F 10 4C 95 00 8D 42 01 F3 41 0F 10 44 85 00 F3 0F 11 8F 78 04 00 00 F3 0F 11 87 7C 04 00 00 E8 ?? ?? ?? ??
+MATCHES: 1 ['0x1444824e7']
+### 0x1447ee110 (quality->scale)
+  0x1447ee110  83 F9 05                                 cmp ecx, 0x05
+  0x1447ee113  77 42                                    jnbe 0x1447ee157
+  0x1447ee115  8B C1                                    mov eax, ecx
+  0x1447ee117  48 8D 15 ?? ?? ?? ??                     lea rdx, qword [0x140000000]
+  0x1447ee11e  8B 8C 82 60 E1 7E 04                     mov ecx, dword [rdx+rax*4+0x47ee160]
+  0x1447ee125  48 03 CA                                 add rcx, rdx
+  0x1447ee128  FF E1                                    jmp rcx
+  0x1447ee12a  F3 0F 10 05 ?? ?? ?? ??                  movss xmm0, dword [0x147a90a64]
+  0x1447ee132  C3                                       ret
+  0x1447ee133  F3 0F 10 05 ?? ?? ?? ??                  movss xmm0, dword [0x147a0a188]
+PATTERN: 83 F9 05 77 42 8B C1 48 8D 15 ?? ?? ?? ?? 8B 8C 82 60 E1 7E 04 48 03 CA FF E1 F3 0F 10 05 ?? ?? ?? ?? C3 F3 0F 10 05 ?? ?? ?? ??
+MATCHES: 1 ['0x1447ee110']
+### 0x1447ebc2a (FSR2 core ctor vtable lea)
+  0x1447ebc2a  48 81 EC B0 00 00 00                     sub rsp, 0xb0
+  0x1447ebc31  45 33 F6                                 xor r14d, r14d
+  0x1447ebc34  48 8D 05 ?? ?? ?? ??                     lea rax, qword [0x147b1d1b0]
+  0x1447ebc3b  44 89 71 30                              mov dword [rcx+0x30], r14d
+  0x1447ebc3f  48 8B F9                                 mov rdi, rcx
+  0x1447ebc42  4C 89 71 08                              mov qword [rcx+0x08], r14
+PATTERN: 48 81 EC B0 00 00 00 45 33 F6 48 8D 05 ?? ?? ?? ?? 44 89 71 30 48 8B F9 4C 89 71 08
+MATCHES: 1 ['0x1447ebc2a']
+### 0x1447e88a0 (setUpscalingAlgorithm impl)
+  0x1447e88a0  4C 8B 41 08                              mov r8, qword [rcx+0x08]
+  0x1447e88a4  41 39 10                                 cmp dword [r8], edx
+  0x1447e88a7  74 29                                    jz 0x1447e88d2
+  0x1447e88a9  85 D2                                    test edx, edx
+  0x1447e88ab  74 1A                                    jz 0x1447e88c7
+  0x1447e88ad  8B C2                                    mov eax, edx
+  0x1447e88af  42 80 7C 00 28 00                        cmp byte [rax+r8*1+0x28], 0x00
+  0x1447e88b5  75 10                                    jnz 0x1447e88c7
+  0x1447e88b7  41 C7 00 00 00 00 00                     mov dword [r8], 0x00
+  0x1447e88be  48 8B 41 08                              mov rax, qword [rcx+0x08]
+  0x1447e88c2  C6 40 09 01                              mov byte [rax+0x09], 0x01
+  0x1447e88c6  C3                                       ret
+  0x1447e88c7  41 89 10                                 mov dword [r8], edx
+  0x1447e88ca  48 8B 41 08                              mov rax, qword [rcx+0x08]
+PATTERN: 4C 8B 41 08 41 39 10 74 29 85 D2 74 1A 8B C2 42 80 7C 00 28 00 75 10 41 C7 00 00 00 00 00 48 8B 41 08 C6 40 09 01 C3 41 89 10 48 8B 41 08
+MATCHES: 1 ['0x1447e88a0']
+### 0x1447eda20 (FSR2 jitter phase count)
+  0x1447eda20  48 83 EC 28                              sub rsp, 0x28
+  0x1447eda24  F3 0F 5E D1                              divss xmm2, xmm1
+  0x1447eda28  F3 0F 10 0D ?? ?? ?? ??                  movss xmm1, dword [0x1479c2d68]
+  0x1447eda30  0F 28 C2                                 movaps xmm0, xmm2
+  0x1447eda33  E8 ?? ?? ?? ??                           call 0x1478440a7
+  0x1447eda38  F3 0F 59 05 ?? ?? ?? ??                  mulss xmm0, dword [0x1479c2e40]
+  0x1447eda40  F3 48 0F 2C C0                           cvttss2si rax, xmm0
+  0x1447eda45  48 83 C4 28                              add rsp, 0x28
+PATTERN: 48 83 EC 28 F3 0F 5E D1 F3 0F 10 0D ?? ?? ?? ?? 0F 28 C2 E8 ?? ?? ?? ?? F3 0F 59 05 ?? ?? ?? ?? F3 48 0F 2C C0 48 83 C4 28
+MATCHES: 1 ['0x1447eda20']
+### 0x1447ec1a0 (FSR2 jitter->proj offset)
+  0x1447ec1a0  F3 41 0F 10 00                           movss xmm0, dword [r8]
+  0x1447ec1a5  48 8B C2                                 mov rax, rdx
+  0x1447ec1a8  0F 57 05 ?? ?? ?? ??                     xorps xmm0, xmmword [0x1479c3170]
+  0x1447ec1af  F3 0F 59 05 ?? ?? ?? ??                  mulss xmm0, dword [0x1479c2d68]
+  0x1447ec1b7  F3 41 0F 5E 01                           divss xmm0, dword [r9]
+  0x1447ec1bc  F3 0F 11 02                              movss dword [rdx], xmm0
+  0x1447ec1c0  F3 41 0F 10 40 04                        movss xmm0, dword [r8+0x04]
+  0x1447ec1c6  F3 0F 59 05 ?? ?? ?? ??                  mulss xmm0, dword [0x1479c2d68]
+PATTERN: F3 41 0F 10 00 48 8B C2 0F 57 05 ?? ?? ?? ?? F3 0F 59 05 ?? ?? ?? ?? F3 41 0F 5E 01 F3 0F 11 02 F3 41 0F 10 40 04 F3 0F 59 05 ?? ?? ?? ??
+MATCHES: 1 ['0x1447ec1a0']
+### 0x1447267f0 (DirectXExtention emitter)
+  0x1447267f0  48 89 5C 24 08                           mov qword [rsp+0x08], rbx
+  0x1447267f5  48 89 6C 24 10                           mov qword [rsp+0x10], rbp
+  0x1447267fa  48 89 74 24 18                           mov qword [rsp+0x18], rsi
+  0x1447267ff  57                                       push rdi
+  0x144726800  48 83 EC 20                              sub rsp, 0x20
+  0x144726804  49 8B F9                                 mov rdi, r9
+  0x144726807  49 8B D8                                 mov rbx, r8
+  0x14472680a  8B EA                                    mov ebp, edx
+  0x14472680c  48 8B F1                                 mov rsi, rcx
+  0x14472680f  4D 85 C0                                 test r8, r8
+  0x144726812  74 09                                    jz 0x14472681d
+  0x144726814  41 8B 00                                 mov eax, dword [r8]
+  0x144726817  48 83 E8 04                              sub rax, 0x04
+  0x14472681b  EB 02                                    jmp 0x14472681f
+  0x14472681d  33 C0                                    xor eax, eax
+  0x14472681f  44 8D 40 28                              lea r8d, qword [rax+0x28]
+PATTERN: 48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 49 8B F9 49 8B D8 8B EA 48 8B F1 4D 85 C0 74 09 41 8B 00 48 83 E8 04 EB 02 33 C0 44 8D 40 28
+MATCHES: 1 ['0x1447267f0']
+### 0x1447f1660 (cbFSR2 setup)
+  0x1447f1660  48 8B C4                                 mov rax, rsp
+  0x1447f1663  53                                       push rbx
+  0x1447f1664  55                                       push rbp
+  0x1447f1665  41 54                                    push r12
+  0x1447f1667  48 83 EC 60                              sub rsp, 0x60
+  0x1447f166b  48 89 70 18                              mov qword [rax+0x18], rsi
+  0x1447f166f  4D 8B E0                                 mov r12, r8
+  0x1447f1672  48 89 78 E0                              mov qword [rax-0x20], rdi
+PATTERN: 48 8B C4 53 55 41 54 48 83 EC 60 48 89 70 18 4D 8B E0 48 89 78 E0
+MATCHES: 1 ['0x1447f1660']
+### 0x1447e8110 (createCore(algo))
+  0x1447e8110  40 53                                    push rbx
+  0x1447e8112  41 57                                    push r15
+  0x1447e8114  48 83 EC 28                              sub rsp, 0x28
+  0x1447e8118  48 89 6C 24 48                           mov qword [rsp+0x48], rbp
+  0x1447e811d  4C 8D 79 18                              lea r15, qword [rcx+0x18]
+  0x1447e8121  48 89 7C 24 58                           mov qword [rsp+0x58], rdi
+  0x1447e8126  33 FF                                    xor edi, edi
+  0x1447e8128  89 79 0C                                 mov dword [rcx+0x0c], edi
+  0x1447e812b  C7 41 10 10 00 00 00                     mov dword [rcx+0x10], 0x10
+  0x1447e8132  49 8B 1F                                 mov rbx, qword [r15]
+  0x1447e8135  41 8B 47 08                              mov eax, dword [r15+0x08]
+  0x1447e8139  4C 89 74 24 20                           mov qword [rsp+0x20], r14
+PATTERN: 40 53 41 57 48 83 EC 28 48 89 6C 24 48 4C 8D 79 18 48 89 7C 24 58 33 FF 89 79 0C C7 41 10 10 00 00 00 49 8B 1F 41 8B 47 08 4C 89 74 24 20
+MATCHES: 1 ['0x1447e8110']
+### 0x1447e7c3b (UpscalingCore ctor: per-algorithm availability loop, writes S+0x28..0x30)
+  0x1447e7c3b  48 8B 05 ?? ?? ?? ??                     mov rax, qword [0x14d62fa68]
+  0x1447e7c42  48 8D 73 28                              lea rsi, qword [rbx+0x28]
+  0x1447e7c46  4C 8B 64 24 40                           mov r12, qword [rsp+0x40]
+  0x1447e7c4b  4C 8D 35 ?? ?? ?? ??                     lea r14, qword [0x140000000]
+  0x1447e7c52  BF FF FF FF FF                           mov edi, 0xffffffff
+  0x1447e7c57  48 89 43 40                              mov qword [rbx+0x40], rax
+  0x1447e7c5b  8D 6F 0A                                 lea ebp, qword [rdi+0x0a]
+  0x1447e7c5e  66 90                                    nop
+  0x1447e7c60  83 FF 07                                 cmp edi, 0x07
+  0x1447e7c63  77 29                                    jnbe 0x1447e7c8e
+  0x1447e7c65  48 63 C7                                 movsxd rax, edi
+  0x1447e7c68  41 8B 8C 86 B4 7C 7E 04                  mov ecx, dword [r14+rax*4+0x47e7cb4]
+  0x1447e7c70  49 03 CE                                 add rcx, r14
+PATTERN: 48 8B 05 ?? ?? ?? ?? 48 8D 73 28 4C 8B 64 24 40 4C 8D 35 ?? ?? ?? ?? BF FF FF FF FF 48 89 43 40 8D 6F 0A 66 90 83 FF 07 77 29 48 63 C7 41 8B 8C 86 B4 7C 7E 04 49 03 CE
+MATCHES: 1 ['0x1447e7c3b']

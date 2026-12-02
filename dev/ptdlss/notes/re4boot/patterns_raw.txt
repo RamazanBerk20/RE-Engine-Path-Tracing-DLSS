@@ -1,0 +1,294 @@
+### 0x1448e8750
+  0x1448e8750  48 8B C4                                 mov rax, rsp
+  0x1448e8753  55                                       push rbp
+  0x1448e8754  48 8D 68 A1                              lea rbp, qword [rax-0x5f]
+  0x1448e8758  48 81 EC D0 00 00 00                     sub rsp, 0xd0
+  0x1448e875f  48 89 58 18                              mov qword [rax+0x18], rbx
+  0x1448e8763  48 8B D9                                 mov rbx, rcx
+  0x1448e8766  4C 89 60 E0                              mov qword [rax-0x20], r12
+  0x1448e876a  4C 89 68 D8                              mov qword [rax-0x28], r13
+  0x1448e876e  4C 89 78 C8                              mov qword [rax-0x38], r15
+  0x1448e8772  45 33 FF                                 xor r15d, r15d
+  0x1448e8775  C7 45 F3 0B 00 00 00                     mov dword [rbp-0x0d], 0x0b
+  0x1448e877c  44 89 7D EF                              mov dword [rbp-0x11], r15d
+  0x1448e8780  66 44 89 7D D7                           mov word [rbp-0x29], r15w
+  0x1448e8785  44 38 B9 58 09 00 00                     cmp byte [rcx+0x958], r15b
+  0x1448e878c  75 2B                                    jnz 0x1448e87b9
+  0x1448e878e  4C 39 B9 50 09 00 00                     cmp qword [rcx+0x950], r15
+  0x1448e8795  74 22                                    jz 0x1448e87b9
+  0x1448e8797  48 8B 0D ?? ?? ?? ??                     mov rcx, qword [0x14d62fc68]
+PATTERN: 48 8B C4 55 48 8D 68 A1 48 81 EC D0 00 00 00 48 89 58 18 48 8B D9 4C 89 60 E0 4C 89 68 D8 4C 89 78 C8 45 33 FF C7 45 F3 0B 00 00 00 44 89 7D EF 66 44 89 7D D7 44 38 B9 58 09 00 00 75 2B 4C 39 B9 50 09 00 00 74 22 48 8B 0D ?? ?? ?? ??
+MATCHES: 1 ['0x1448e8750']
+### 0x1448d95b0
+  0x1448d95b0  48 89 6C 24 18                           mov qword [rsp+0x18], rbp
+  0x1448d95b5  56                                       push rsi
+  0x1448d95b6  57                                       push rdi
+  0x1448d95b7  41 56                                    push r14
+  0x1448d95b9  48 83 EC 40                              sub rsp, 0x40
+  0x1448d95bd  49 8B E9                                 mov rbp, r9
+  0x1448d95c0  4D 8B F0                                 mov r14, r8
+  0x1448d95c3  48 8B F2                                 mov rsi, rdx
+  0x1448d95c6  48 8B F9                                 mov rdi, rcx
+  0x1448d95c9  48 85 D2                                 test rdx, rdx
+  0x1448d95cc  75 11                                    jnz 0x1448d95df
+  0x1448d95ce  8D 42 0D                                 lea eax, qword [rdx+0x0d]
+  0x1448d95d1  48 8B 6C 24 70                           mov rbp, qword [rsp+0x70]
+  0x1448d95d6  48 83 C4 40                              add rsp, 0x40
+  0x1448d95da  41 5E                                    pop r14
+  0x1448d95dc  5F                                       pop rdi
+  0x1448d95dd  5E                                       pop rsi
+  0x1448d95de  C3                                       ret
+PATTERN: 48 89 6C 24 18 56 57 41 56 48 83 EC 40 49 8B E9 4D 8B F0 48 8B F2 48 8B F9 48 85 D2 75 11 8D 42 0D 48 8B 6C 24 70 48 83 C4 40 41 5E 5F 5E C3
+MATCHES: 1 ['0x1448d95b0']
+### 0x1448dba30
+  0x1448dba30  40 53                                    push rbx
+  0x1448dba32  55                                       push rbp
+  0x1448dba33  56                                       push rsi
+  0x1448dba34  57                                       push rdi
+  0x1448dba35  41 56                                    push r14
+  0x1448dba37  48 81 EC 80 00 00 00                     sub rsp, 0x80
+  0x1448dba3e  48 8B 05 ?? ?? ?? ??                     mov rax, qword [0x14cc68448]
+  0x1448dba45  48 33 C4                                 xor rax, rsp
+  0x1448dba48  48 89 44 24 58                           mov qword [rsp+0x58], rax
+  0x1448dba4d  48 8B AC 24 D0 00 00 00                  mov rbp, qword [rsp+0xd0]
+  0x1448dba55  49 8B F0                                 mov rsi, r8
+  0x1448dba58  4C 8B C2                                 mov r8, rdx
+  0x1448dba5b  4C 89 4C 24 40                           mov qword [rsp+0x40], r9
+  0x1448dba60  4C 8B F2                                 mov r14, rdx
+  0x1448dba63  48 8B D9                                 mov rbx, rcx
+  0x1448dba66  48 8B D1                                 mov rdx, rcx
+  0x1448dba69  48 8D 4C 24 48                           lea rcx, qword [rsp+0x48]
+  0x1448dba6e  E8 ?? ?? ?? ??                           call 0x1448e0f70
+PATTERN: 40 53 55 56 57 41 56 48 81 EC 80 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 58 48 8B AC 24 D0 00 00 00 49 8B F0 4C 8B C2 4C 89 4C 24 40 4C 8B F2 48 8B D9 48 8B D1 48 8D 4C 24 48 E8 ?? ?? ?? ??
+MATCHES: 1 ['0x1448dba30']
+### 0x1475a1de0
+  0x1475a1de0  48 89 5C 24 10                           mov qword [rsp+0x10], rbx
+  0x1475a1de5  48 89 6C 24 18                           mov qword [rsp+0x18], rbp
+  0x1475a1dea  56                                       push rsi
+  0x1475a1deb  57                                       push rdi
+  0x1475a1dec  41 56                                    push r14
+  0x1475a1dee  48 83 EC 30                              sub rsp, 0x30
+  0x1475a1df2  33 DB                                    xor ebx, ebx
+  0x1475a1df4  48 8D 81 80 00 00 00                     lea rax, qword [rcx+0x80]
+  0x1475a1dfb  45 33 DB                                 xor r11d, r11d
+  0x1475a1dfe  49 8B F1                                 mov rsi, r9
+  0x1475a1e01  49 8B E8                                 mov rbp, r8
+  0x1475a1e04  44 8B F2                                 mov r14d, edx
+  0x1475a1e07  48 8B F9                                 mov rdi, rcx
+  0x1475a1e0a  66 0F 1F 44 00 00                        nop word [rax+rax*1], ax
+  0x1475a1e10  8B 48 04                                 mov ecx, dword [rax+0x04]
+  0x1475a1e13  41 83 C3 04                              add r11d, 0x04
+  0x1475a1e17  44 8B 50 F8                              mov r10d, dword [rax-0x08]
+  0x1475a1e1b  F7 D1                                    not ecx
+PATTERN: 48 89 5C 24 10 48 89 6C 24 18 56 57 41 56 48 83 EC 30 33 DB 48 8D 81 80 00 00 00 45 33 DB 49 8B F1 49 8B E8 44 8B F2 48 8B F9 66 0F 1F 44 00 00 8B 48 04 41 83 C3 04 44 8B 50 F8 F7 D1
+MATCHES: 1 ['0x1475a1de0']
+### 0x1475a1f30
+  0x1475a1f30  40 55                                    push rbp
+  0x1475a1f32  53                                       push rbx
+  0x1475a1f33  57                                       push rdi
+  0x1475a1f34  41 54                                    push r12
+  0x1475a1f36  41 55                                    push r13
+  0x1475a1f38  41 56                                    push r14
+  0x1475a1f3a  41 57                                    push r15
+  0x1475a1f3c  48 8D AC 24 50 DE FF FF                  lea rbp, qword [rsp-0x21b0]
+  0x1475a1f44  B8 B0 22 00 00                           mov eax, 0x22b0
+  0x1475a1f49  E8 ?? ?? ?? ??                           call 0x14782e2a0
+  0x1475a1f4e  48 2B E0                                 sub rsp, rax
+  0x1475a1f51  48 8B 05 ?? ?? ?? ??                     mov rax, qword [0x14cc68448]
+  0x1475a1f58  48 33 C4                                 xor rax, rsp
+  0x1475a1f5b  48 89 85 90 21 00 00                     mov qword [rbp+0x2190], rax
+  0x1475a1f62  44 8B 15 ?? ?? ?? ??                     mov r10d, dword [0x14d6a315c]
+  0x1475a1f69  4D 8B D9                                 mov r11, r9
+  0x1475a1f6c  44 8B 0D ?? ?? ?? ??                     mov r9d, dword [0x14d6a3158]
+  0x1475a1f73  49 8B F8                                 mov rdi, r8
+PATTERN: 40 55 53 57 41 54 41 55 41 56 41 57 48 8D AC 24 50 DE FF FF B8 B0 22 00 00 E8 ?? ?? ?? ?? 48 2B E0 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 85 90 21 00 00 44 8B 15 ?? ?? ?? ?? 4D 8B D9 44 8B 0D ?? ?? ?? ?? 49 8B F8
+MATCHES: 1 ['0x1475a1f30']
+### 0x143b167d0
+  0x143b167d0  40 55                                    push rbp
+  0x143b167d2  53                                       push rbx
+  0x143b167d3  56                                       push rsi
+  0x143b167d4  57                                       push rdi
+  0x143b167d5  41 56                                    push r14
+  0x143b167d7  41 57                                    push r15
+  0x143b167d9  48 8D AC 24 08 F4 FF FF                  lea rbp, qword [rsp-0xbf8]
+  0x143b167e1  48 81 EC F8 0C 00 00                     sub rsp, 0xcf8
+  0x143b167e8  48 8B 05 ?? ?? ?? ??                     mov rax, qword [0x14cc68448]
+  0x143b167ef  48 33 C4                                 xor rax, rsp
+  0x143b167f2  48 89 85 E0 0B 00 00                     mov qword [rbp+0xbe0], rax
+  0x143b167f9  49 8B D8                                 mov rbx, r8
+  0x143b167fc  48 8B FA                                 mov rdi, rdx
+  0x143b167ff  33 D2                                    xor edx, edx
+  0x143b16801  41 B8 10 01 00 00                        mov r8d, 0x110
+  0x143b16807  4D 8B F1                                 mov r14, r9
+  0x143b1680a  48 8B F1                                 mov rsi, rcx
+  0x143b1680d  E8 ?? ?? ?? ??                           call 0x147843f87
+PATTERN: 40 55 53 56 57 41 56 41 57 48 8D AC 24 08 F4 FF FF 48 81 EC F8 0C 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 85 E0 0B 00 00 49 8B D8 48 8B FA 33 D2 41 B8 10 01 00 00 4D 8B F1 48 8B F1 E8 ?? ?? ?? ??
+MATCHES: 1 ['0x143b167d0']
+### 0x143b1b320
+  0x143b1b320  48 89 5C 24 08                           mov qword [rsp+0x08], rbx
+  0x143b1b325  48 89 6C 24 10                           mov qword [rsp+0x10], rbp
+  0x143b1b32a  48 89 74 24 18                           mov qword [rsp+0x18], rsi
+  0x143b1b32f  48 89 7C 24 20                           mov qword [rsp+0x20], rdi
+  0x143b1b334  41 56                                    push r14
+  0x143b1b336  48 81 EC 60 03 00 00                     sub rsp, 0x360
+  0x143b1b33d  48 8B 05 ?? ?? ?? ??                     mov rax, qword [0x14cc68448]
+  0x143b1b344  48 33 C4                                 xor rax, rsp
+  0x143b1b347  48 89 84 24 50 03 00 00                  mov qword [rsp+0x350], rax
+  0x143b1b34f  4C 8B F1                                 mov r14, rcx
+  0x143b1b352  B9 50 05 00 00                           mov ecx, 0x550
+  0x143b1b357  FF 15 7B EB E8 03                        call qword [sym.imp.api_ms_win_crt_heap_l1_1_0.dll_malloc]
+  0x143b1b35d  BF 02 00 00 00                           mov edi, 0x02
+  0x143b1b362  4C 8D 05 ?? ?? ?? ??                     lea r8, qword [0x14d78d880]
+  0x143b1b369  48 8B F0                                 mov rsi, rax
+  0x143b1b36c  48 8B D0                                 mov rdx, rax
+  0x143b1b36f  44 8B CF                                 mov r9d, edi
+  0x143b1b372  0F 1F 40 00                              nop dword [rax], eax
+PATTERN: 48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 41 56 48 81 EC 60 03 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 50 03 00 00 4C 8B F1 B9 50 05 00 00 FF 15 7B EB E8 03 BF 02 00 00 00 4C 8D 05 ?? ?? ?? ?? 48 8B F0 48 8B D0 44 8B CF 0F 1F 40 00
+MATCHES: 1 ['0x143b1b320']
+### 0x143b18e30
+  0x143b18e30  40 55                                    push rbp
+  0x143b18e32  53                                       push rbx
+  0x143b18e33  56                                       push rsi
+  0x143b18e34  57                                       push rdi
+  0x143b18e35  41 54                                    push r12
+  0x143b18e37  41 55                                    push r13
+  0x143b18e39  41 56                                    push r14
+  0x143b18e3b  41 57                                    push r15
+  0x143b18e3d  48 8D AC 24 48 F9 FF FF                  lea rbp, qword [rsp-0x6b8]
+  0x143b18e45  48 81 EC B8 07 00 00                     sub rsp, 0x7b8
+  0x143b18e4c  48 8B 05 ?? ?? ?? ??                     mov rax, qword [0x14cc68448]
+  0x143b18e53  48 33 C4                                 xor rax, rsp
+  0x143b18e56  48 89 85 A0 06 00 00                     mov qword [rbp+0x6a0], rax
+  0x143b18e5d  33 F6                                    xor esi, esi
+  0x143b18e5f  4C 89 4C 24 20                           mov qword [rsp+0x20], r9
+  0x143b18e64  4D 8B F9                                 mov r15, r9
+  0x143b18e67  4D 8B E1                                 mov r12, r9
+  0x143b18e6a  49 C1 EF 03                              shr r15, 0x03
+PATTERN: 40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 48 F9 FF FF 48 81 EC B8 07 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 85 A0 06 00 00 33 F6 4C 89 4C 24 20 4D 8B F9 4D 8B E1 49 C1 EF 03
+MATCHES: 1 ['0x143b18e30']
+### 0x143b19780
+  0x143b19780  40 55                                    push rbp
+  0x143b19782  53                                       push rbx
+  0x143b19783  56                                       push rsi
+  0x143b19784  57                                       push rdi
+  0x143b19785  41 56                                    push r14
+  0x143b19787  48 8D AC 24 F0 F4 FF FF                  lea rbp, qword [rsp-0xb10]
+  0x143b1978f  48 81 EC 10 0C 00 00                     sub rsp, 0xc10
+  0x143b19796  48 8B 05 ?? ?? ?? ??                     mov rax, qword [0x14cc68448]
+  0x143b1979d  48 33 C4                                 xor rax, rsp
+  0x143b197a0  48 89 85 F0 0A 00 00                     mov qword [rbp+0xaf0], rax
+  0x143b197a7  BE 22 00 00 00                           mov esi, 0x22
+  0x143b197ac  48 89 4C 24 28                           mov qword [rsp+0x28], rcx
+  0x143b197b1  48 8B F9                                 mov rdi, rcx
+  0x143b197b4  48 8B DA                                 mov rbx, rdx
+  0x143b197b7  8B CE                                    mov ecx, esi
+  0x143b197b9  41 BE FF FF FF FF                        mov r14d, 0xffffffff
+  0x143b197bf  90                                       nop
+  0x143b197c0  85 C9                                    test ecx, ecx
+PATTERN: 40 55 53 56 57 41 56 48 8D AC 24 F0 F4 FF FF 48 81 EC 10 0C 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 85 F0 0A 00 00 BE 22 00 00 00 48 89 4C 24 28 48 8B F9 48 8B DA 8B CE 41 BE FF FF FF FF 90 85 C9
+MATCHES: 1 ['0x143b19780']
+### 0x1448f0c90
+  0x1448f0c90  48 89 5C 24 08                           mov qword [rsp+0x08], rbx
+  0x1448f0c95  48 89 7C 24 10                           mov qword [rsp+0x10], rdi
+  0x1448f0c9a  55                                       push rbp
+  0x1448f0c9b  48 8B EC                                 mov rbp, rsp
+  0x1448f0c9e  48 81 EC 80 00 00 00                     sub rsp, 0x80
+  0x1448f0ca5  48 8B F9                                 mov rdi, rcx
+  0x1448f0ca8  48 C7 45 C0 01 00 00 00                  mov qword [rbp-0x40], 0x01
+  0x1448f0cb0  33 C9                                    xor ecx, ecx
+  0x1448f0cb2  49 8B C0                                 mov rax, r8
+  0x1448f0cb5  48 89 4C 24 30                           mov qword [rsp+0x30], rcx
+  0x1448f0cba  48 8B DA                                 mov rbx, rdx
+  0x1448f0cbd  48 89 4C 24 28                           mov qword [rsp+0x28], rcx
+  0x1448f0cc2  45 33 C0                                 xor r8d, r8d
+  0x1448f0cc5  48 89 4D C8                              mov qword [rbp-0x38], rcx
+  0x1448f0cc9  48 8B D0                                 mov rdx, rax
+  0x1448f0ccc  44 8D 49 04                              lea r9d, qword [rcx+0x04]
+  0x1448f0cd0  48 89 4D D0                              mov qword [rbp-0x30], rcx
+  0x1448f0cd4  88 4D D8                                 mov byte [rbp-0x28], cl
+PATTERN: 48 89 5C 24 08 48 89 7C 24 10 55 48 8B EC 48 81 EC 80 00 00 00 48 8B F9 48 C7 45 C0 01 00 00 00 33 C9 49 8B C0 48 89 4C 24 30 48 8B DA 48 89 4C 24 28 45 33 C0 48 89 4D C8 48 8B D0 44 8D 49 04 48 89 4D D0 88 4D D8
+MATCHES: 1 ['0x1448f0c90']
+### 0x1448f04a0
+  0x1448f04a0  48 8B C4                                 mov rax, rsp
+  0x1448f04a3  48 89 58 08                              mov qword [rax+0x08], rbx
+  0x1448f04a7  55                                       push rbp
+  0x1448f04a8  56                                       push rsi
+  0x1448f04a9  57                                       push rdi
+  0x1448f04aa  41 54                                    push r12
+  0x1448f04ac  41 55                                    push r13
+  0x1448f04ae  41 56                                    push r14
+  0x1448f04b0  41 57                                    push r15
+  0x1448f04b2  48 81 EC A0 00 00 00                     sub rsp, 0xa0
+  0x1448f04b9  0F 29 70 B8                              movaps xmmword [rax-0x48], xmm6
+  0x1448f04bd  48 8D 35 ?? ?? ?? ??                     lea rsi, qword [0x147b75728]
+  0x1448f04c4  0F 29 78 A8                              movaps xmmword [rax-0x58], xmm7
+  0x1448f04c8  45 33 ED                                 xor r13d, r13d
+  0x1448f04cb  44 0F 29 40 98                           movaps xmmword [rax-0x68], xmm8
+  0x1448f04d0  4D 8B F8                                 mov r15, r8
+  0x1448f04d3  F2 44 0F 10 05 ?? ?? ?? ??               movsd xmm8, qword [0x1479c2f20]
+  0x1448f04dc  4C 8B F2                                 mov r14, rdx
+PATTERN: 48 8B C4 48 89 58 08 55 56 57 41 54 41 55 41 56 41 57 48 81 EC A0 00 00 00 0F 29 70 B8 48 8D 35 ?? ?? ?? ?? 0F 29 78 A8 45 33 ED 44 0F 29 40 98 4D 8B F8 F2 44 0F 10 05 ?? ?? ?? ?? 4C 8B F2
+MATCHES: 1 ['0x1448f04a0']
+### 0x1448e4fc0
+  0x1448e4fc0  48 89 5C 24 10                           mov qword [rsp+0x10], rbx
+  0x1448e4fc5  57                                       push rdi
+  0x1448e4fc6  48 83 EC 20                              sub rsp, 0x20
+  0x1448e4fca  48 8B F9                                 mov rdi, rcx
+  0x1448e4fcd  B9 01 00 00 00                           mov ecx, 0x01
+  0x1448e4fd2  E8 ?? ?? ?? ??                           call 0x143ab52b0
+  0x1448e4fd7  48 8D 9F 08 01 00 00                     lea rbx, qword [rdi+0x108]
+  0x1448e4fde  48 8B CB                                 mov rcx, rbx
+  0x1448e4fe1  FF 15 C1 44 0C 03                        call qword [sym.imp.KERNEL32.dll_EnterCriticalSection]
+  0x1448e4fe7  48 8B CF                                 mov rcx, rdi
+  0x1448e4fea  E8 ?? ?? ?? ??                           call 0x1448e3090
+  0x1448e4fef  80 7F 0A 00                              cmp byte [rdi+0x0a], 0x00
+  0x1448e4ff3  75 08                                    jnz 0x1448e4ffd
+  0x1448e4ff5  40 B7 01                                 mov dil, 0x01
+  0x1448e4ff8  E9 ?? ?? ?? ??                           jmp 0x1448e5098
+  0x1448e4ffd  8B 47 0C                                 mov eax, dword [rdi+0x0c]
+  0x1448e5000  90                                       nop
+  0x1448e5001  89 44 24 30                              mov dword [rsp+0x30], eax
+PATTERN: 48 89 5C 24 10 57 48 83 EC 20 48 8B F9 B9 01 00 00 00 E8 ?? ?? ?? ?? 48 8D 9F 08 01 00 00 48 8B CB FF 15 C1 44 0C 03 48 8B CF E8 ?? ?? ?? ?? 80 7F 0A 00 75 08 40 B7 01 E9 ?? ?? ?? ?? 8B 47 0C 90 89 44 24 30
+MATCHES: 1 ['0x1448e4fc0']
+### 0x1448e93c0
+  0x1448e93c0  40 55                                    push rbp
+  0x1448e93c2  56                                       push rsi
+  0x1448e93c3  57                                       push rdi
+  0x1448e93c4  41 56                                    push r14
+  0x1448e93c6  41 57                                    push r15
+  0x1448e93c8  48 8D 6C 24 C9                           lea rbp, qword [rsp-0x37]
+  0x1448e93cd  48 81 EC D0 00 00 00                     sub rsp, 0xd0
+  0x1448e93d4  48 8B F9                                 mov rdi, rcx
+  0x1448e93d7  48 89 9C 24 C8 00 00 00                  mov qword [rsp+0xc8], rbx
+  0x1448e93df  45 33 F6                                 xor r14d, r14d
+  0x1448e93e2  4C 8D 3D ?? ?? ?? ??                     lea r15, qword [0x140000000]
+  0x1448e93e9  0F 1F 80 00 00 00 00                     nop dword [rax], eax
+  0x1448e93f0  4C 8B 4F 08                              mov r9, qword [rdi+0x08]
+  0x1448e93f4  41 8B 41 10                              mov eax, dword [r9+0x10]
+  0x1448e93f8  90                                       nop
+  0x1448e93f9  89 45 87                                 mov dword [rbp-0x79], eax
+  0x1448e93fc  89 45 9B                                 mov dword [rbp-0x65], eax
+  0x1448e93ff  41 8B 41 0C                              mov eax, dword [r9+0x0c]
+PATTERN: 40 55 56 57 41 56 41 57 48 8D 6C 24 C9 48 81 EC D0 00 00 00 48 8B F9 48 89 9C 24 C8 00 00 00 45 33 F6 4C 8D 3D ?? ?? ?? ?? 0F 1F 80 00 00 00 00 4C 8B 4F 08 41 8B 41 10 90 89 45 87 89 45 9B 41 8B 41 0C
+MATCHES: 1 ['0x1448e93c0']
+### 0x1448dc390
+  0x1448dc390  40 53                                    push rbx
+  0x1448dc392  56                                       push rsi
+  0x1448dc393  41 54                                    push r12
+  0x1448dc395  41 57                                    push r15
+  0x1448dc397  48 83 EC 48                              sub rsp, 0x48
+  0x1448dc39b  4D 8D 60 F9                              lea r12, qword [r8-0x07]
+  0x1448dc39f  C7 44 24 30 00 00 00 00                  mov dword [rsp+0x30], 0x00
+  0x1448dc3a7  4D 8B F9                                 mov r15, r9
+  0x1448dc3aa  48 8B DA                                 mov rbx, rdx
+  0x1448dc3ad  48 8B F1                                 mov rsi, rcx
+  0x1448dc3b0  C7 44 24 78 00 00 00 00                  mov dword [rsp+0x78], 0x00
+  0x1448dc3b8  C7 84 24 80 00 00 00 00 00 00 00         mov dword [rsp+0x80], 0x00
+  0x1448dc3c3  4C 39 22                                 cmp qword [rdx], r12
+  0x1448dc3c6  0F 83 ?? ?? ?? ??                        jnb 0x1448dc575
+  0x1448dc3cc  48 89 6C 24 70                           mov qword [rsp+0x70], rbp
+  0x1448dc3d1  48 89 BC 24 88 00 00 00                  mov qword [rsp+0x88], rdi
+  0x1448dc3d9  4C 89 74 24 40                           mov qword [rsp+0x40], r14
+  0x1448dc3de  66 90                                    nop
+PATTERN: 40 53 56 41 54 41 57 48 83 EC 48 4D 8D 60 F9 C7 44 24 30 00 00 00 00 4D 8B F9 48 8B DA 48 8B F1 C7 44 24 78 00 00 00 00 C7 84 24 80 00 00 00 00 00 00 00 4C 39 22 0F 83 ?? ?? ?? ?? 48 89 6C 24 70 48 89 BC 24 88 00 00 00 4C 89 74 24 40 66 90
+MATCHES: 1 ['0x1448dc390']

@@ -7,6 +7,7 @@
 
 #include "Mod.hpp"
 #include "ptdlss/FrameGenInputs.hpp"
+#include "ptdlss/GameSettings.hpp"
 #include "ptdlss/PathTracing.hpp"
 #include "ptdlss/Stage.hpp"
 #include "ptdlss/Upscaler.hpp"
@@ -37,6 +38,7 @@ private:
     Quality resolve_quality() const;
     // Reflex and Frame Generation settings, once per frame on the main thread.
     void update_latency();
+    void update_game_settings();
     // "Auto" where the driver cannot choose the multiplier itself (Linux): as many generated frames as fit
     // under the display's refresh rate.
     uint32_t auto_generated_frames(uint32_t max_generated);
@@ -71,6 +73,7 @@ private:
 
     ptdlss::Upscaler m_upscaler{};
     ptdlss::PathTracing m_path_tracing{};
+    ptdlss::GameSettings m_game_settings{};
 
     struct Placeholder {
         sdk::renderer::Texture* texture{};
@@ -97,9 +100,22 @@ private:
     const ModCombo::Ptr m_sr_preset{ModCombo::create(generate_name("SuperResolutionPreset"),
         {"Auto", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M"}, 0)};
 
+    const ModCombo::Ptr m_sr_model{ModCombo::create(generate_name("SuperResolutionModel"), {"Auto", "CNN (older)", "Transformer (newer)"}, 0)};
     const ModSlider::Ptr m_sr_sharpness{ModSlider::create(generate_name("SuperResolutionSharpness"), 0.0f, 1.0f, 0.3f)};
 
     const ModToggle::Ptr m_rr_enabled{ModToggle::create(generate_name("RayReconstruction"), false)};
+
+    // One per GameSettings::Effect, in its order.
+    static inline const std::vector<std::string> EFFECT_CHOICES{std::begin(ptdlss::GameSettings::CHOICE_NAMES), std::end(ptdlss::GameSettings::CHOICE_NAMES)};
+    const std::array<ModCombo::Ptr, (size_t)ptdlss::GameSettings::Effect::Count> m_effects{
+        ModCombo::create(generate_name("MotionBlur"), EFFECT_CHOICES, 0),
+        ModCombo::create(generate_name("DepthOfField"), EFFECT_CHOICES, 0),
+        ModCombo::create(generate_name("Bloom"), EFFECT_CHOICES, 0),
+        ModCombo::create(generate_name("LensFlare"), EFFECT_CHOICES, 0),
+        ModCombo::create(generate_name("FilmGrain"), EFFECT_CHOICES, 0),
+        ModCombo::create(generate_name("LensDistortion"), EFFECT_CHOICES, 0),
+        ModCombo::create(generate_name("ChromaticAberration"), EFFECT_CHOICES, 0),
+    };
 
     const ModCombo::Ptr m_reflex{ModCombo::create(generate_name("Reflex"), {"Off", "On", "On + Boost"}, 1)};
     const ModToggle::Ptr m_fg_enabled{ModToggle::create(generate_name("FrameGeneration"), false)};
@@ -123,8 +139,16 @@ private:
         *m_sr_enabled,
         *m_sr_quality,
         *m_sr_preset,
+        *m_sr_model,
         *m_sr_sharpness,
         *m_rr_enabled,
+        *m_effects[0],
+        *m_effects[1],
+        *m_effects[2],
+        *m_effects[3],
+        *m_effects[4],
+        *m_effects[5],
+        *m_effects[6],
         *m_reflex,
         *m_fg_enabled,
         *m_fg_multiplier,

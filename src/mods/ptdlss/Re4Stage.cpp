@@ -140,6 +140,7 @@ public:
     }
 
     bool post_effects_after() const override { return true; }
+    bool uses_game_upscaler() const override { return true; }
     bool engine_jitters() const override { return true; }
 
 private:

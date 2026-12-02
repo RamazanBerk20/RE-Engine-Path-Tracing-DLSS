@@ -171,6 +171,7 @@ public:
     }
 
     bool post_effects_after() const override { return false; }
+    bool uses_game_upscaler() const override { return true; }
 
 private:
     struct Settings {

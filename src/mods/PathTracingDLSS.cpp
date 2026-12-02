@@ -37,6 +37,25 @@ void PathTracingDLSS::on_draw_ui() {
         return;
     }
 
+    namespace streamline = ptdlss::streamline;
+
+    // One line that says why a feature cannot be used, or nothing when it can.
+    const auto unavailable = [&](sl::Feature feature, const char* name) {
+        if (!g_framework->is_dx12()) {
+            ImGui::TextWrapped("Needs DirectX 12. Switch the game's graphics API to DirectX 12.");
+            return true;
+        }
+
+        if (m_tried_setup && !streamline::is_supported(feature)) {
+            ImGui::TextWrapped("%s is not available on this system. The log has the reason.", name);
+            return true;
+        }
+
+        return false;
+    };
+
+    ImGui::PushID("PathTracingDLSS");
+
     if (ImGui::TreeNode("Path Tracing")) {
         if (!m_path_tracing.is_available()) {
             ImGui::TextWrapped("This version of the game has no path tracer.");
@@ -44,21 +63,83 @@ void PathTracingDLSS::on_draw_ui() {
             m_pt_enabled->draw("Enabled");
             m_pt_samples->draw("Samples per pixel");
             m_pt_bounces->draw("Bounces");
+
+            if (m_pt_enabled->value() && !m_rr_enabled->value()) {
+                ImGui::TextWrapped("Path tracing is noisy on its own. Ray Reconstruction cleans it up.");
+            }
         }
 
         ImGui::TreePop();
     }
 
     if (ImGui::TreeNode("DLSS Super Resolution")) {
-        if (!g_framework->is_dx12()) {
-            ImGui::TextWrapped("Needs DirectX 12. Switch the game's graphics API to DirectX 12.");
-        } else if (m_tried_setup && !ptdlss::streamline::is_supported(sl::kFeatureDLSS)) {
-            ImGui::TextWrapped("DLSS is not available on this system. See the log for the reason.");
-        } else {
+        if (!unavailable(sl::kFeatureDLSS, "DLSS")) {
             m_sr_enabled->draw("Enabled");
             m_sr_quality->draw("Quality");
             m_sr_sharpness->draw("Sharpness");
-            m_sr_preset->draw("Model preset");
+
+            if (ImGui::TreeNode("Advanced")) {
+                m_sr_model->draw("Model");
+                m_sr_preset->draw("Preset");
+
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("A fixed preset overrides Model. E and F are CNN models, J to M are transformer models.\nThe others no longer exist and fall back to NVIDIA's default.");
+                }
+
+                ImGui::TreePop();
+            }
+        }
+
+        ImGui::TreePop();
+    }
+
+    if (ImGui::TreeNode("DLSS Ray Reconstruction")) {
+        if (!unavailable(sl::kFeatureDLSS_RR, "Ray Reconstruction")) {
+            m_rr_enabled->draw("Enabled");
+            ImGui::TextWrapped("Denoises ray traced lighting and upscales in one step, in place of Super Resolution. Uses its Quality and Sharpness.");
+        }
+
+        ImGui::TreePop();
+    }
+
+    if (ImGui::TreeNode("DLSS Frame Generation")) {
+        if (!unavailable(sl::kFeatureDLSS_G, "Frame Generation")) {
+            m_fg_enabled->draw("Enabled");
+            m_fg_multiplier->draw("Multiplier");
+
+            const auto info = streamline::frame_generation_info();
+
+            if (info.max_generated_frames != 0 && m_fg_multiplier->value() > (int32_t)info.max_generated_frames) {
+                ImGui::TextWrapped("This graphics card generates up to %ux.", info.max_generated_frames + 1);
+            }
+
+            if (m_fg_multiplier->value() == 0) {
+                ImGui::TextWrapped("Auto generates as many frames as fit your display's refresh rate.");
+            }
+        }
+
+        ImGui::TreePop();
+    }
+
+    if (ImGui::TreeNode("NVIDIA Reflex")) {
+        if (!unavailable(sl::kFeatureReflex, "Reflex")) {
+            m_reflex->draw("Low latency");
+
+            if (m_fg_enabled->value() && m_reflex->value() == 0) {
+                ImGui::TextWrapped("Kept on while Frame Generation is enabled, which needs it.");
+            }
+        }
+
+        ImGui::TreePop();
+    }
+
+    if (ImGui::TreeNode("Game Effects")) {
+        ImGui::TextWrapped("Chosen here, these win over the game's own options menu.");
+
+        for (size_t i = 0; i < m_effects.size(); ++i) {
+            if (m_game_settings.has((ptdlss::GameSettings::Effect)i)) {
+                m_effects[i]->draw(ptdlss::GameSettings::EFFECT_NAMES[i]);
+            }
         }
 
         ImGui::TreePop();
@@ -77,6 +158,8 @@ void PathTracingDLSS::on_draw_ui() {
         ImGui::TreePop();
     }
 #endif
+
+    ImGui::PopID();
 }
 
 void PathTracingDLSS::on_scene_layer_update(sdk::renderer::layer::Scene* scene, void* render_context) {
@@ -308,6 +391,7 @@ void PathTracingDLSS::on_pre_application_entry(void* entry, const char* name, si
         poll_command_file();
         m_path_tracing.update({m_pt_enabled->value(), m_pt_samples->value(), m_pt_bounces->value()});
         update_upscaling();
+        update_game_settings();
         update_latency();
         break;
     default:
@@ -434,6 +518,18 @@ void PathTracingDLSS::update_upscaling() {
     m_upscaling_active = active;
 }
 
+void PathTracingDLSS::update_game_settings() {
+    ptdlss::GameSettings::Request request{};
+    request.upscaling = m_upscaling_active;
+    request.replace_antialiasing = m_stage != nullptr && !m_stage->uses_game_upscaler();
+
+    for (size_t i = 0; i < m_effects.size(); ++i) {
+        request.effects[i] = (ptdlss::GameSettings::Choice)m_effects[i]->value();
+    }
+
+    m_game_settings.update(request);
+}
+
 sdk::renderer::Texture* PathTracingDLSS::get_placeholder(size_t slot, sdk::renderer::Texture* like) {
     auto& placeholder = m_placeholders[slot];
     const auto like_desc = like->get_desc();
@@ -522,7 +618,13 @@ void PathTracingDLSS::on_stage_evaluate(sdk::renderer::RenderContext* context, s
     const auto ratio = (float)inputs.height / (float)output_desc->height;
     const auto mode = ratio > 0.9f ? sl::DLSSMode::eDLAA : ratio > 0.62f ? sl::DLSSMode::eMaxQuality : ratio > 0.54f ? sl::DLSSMode::eBalanced :
                       ratio > 0.4f ? sl::DLSSMode::eMaxPerformance : sl::DLSSMode::eUltraPerformance;
-    const auto preset = (sl::DLSSPreset)m_sr_preset->value(); // the combo is in the enum's order
+    auto preset = (sl::DLSSPreset)m_sr_preset->value(); // the combo is in the enum's order
+
+    if (preset == sl::DLSSPreset::eDefault && m_sr_model->value() != 0) {
+        // The CNN models that are left: F for the two extremes, E for everything between. K is the transformer.
+        const auto extreme = mode == sl::DLSSMode::eDLAA || mode == sl::DLSSMode::eUltraPerformance;
+        preset = m_sr_model->value() == 2 ? sl::DLSSPreset::ePresetK : extreme ? sl::DLSSPreset::ePresetF : sl::DLSSPreset::ePresetE;
+    }
 
     frame.sharpness = m_sr_sharpness->value();
 
