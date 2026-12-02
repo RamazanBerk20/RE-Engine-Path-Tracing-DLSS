@@ -37,6 +37,18 @@ void PathTracingDLSS::on_draw_ui() {
         return;
     }
 
+    if (ImGui::TreeNode("Path Tracing")) {
+        if (!m_path_tracing.is_available()) {
+            ImGui::TextWrapped("This version of the game has no path tracer.");
+        } else {
+            m_pt_enabled->draw("Enabled");
+            m_pt_samples->draw("Samples per pixel");
+            m_pt_bounces->draw("Bounces");
+        }
+
+        ImGui::TreePop();
+    }
+
     if (ImGui::TreeNode("DLSS Super Resolution")) {
         if (!g_framework->is_dx12()) {
             ImGui::TextWrapped("Needs DirectX 12. Switch the game's graphics API to DirectX 12.");
@@ -293,6 +305,7 @@ void PathTracingDLSS::on_pre_application_entry(void* entry, const char* name, si
     case "BeginRendering"_fnv:
         ++m_frame_index;
         poll_command_file();
+        m_path_tracing.update({m_pt_enabled->value(), m_pt_samples->value(), m_pt_bounces->value()});
         update_upscaling();
         update_latency();
         break;

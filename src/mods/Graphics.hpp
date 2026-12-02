@@ -63,8 +63,6 @@ private:
 #if defined(REFRAMEWORK_UNIVERSAL) || TDB_VER >= 69
     void setup_path_trace_hook();
     void setup_shader_interception_hook();
-    void setup_rt_component();
-    void apply_ray_tracing_tweaks();
 
     static void* rt_draw_hook(REComponent* rt, void* draw_context, void* r8, void* r9);
     static void* rt_draw_impl_hook(void* rt_impl, void* draw_context, void* r8, void* r9, void* unk);
@@ -156,9 +154,6 @@ private:
     bool m_attempted_shader_interception_hook{ false };
 
     std::optional<size_t> m_rt_type_offset{};
-    sdk::intrusive_ptr<sdk::ManagedObject> m_rt_component{};
-    sdk::intrusive_ptr<sdk::ManagedObject> m_rt_cloned_component{};
-    sdk::intrusive_ptr<sdk::ManagedObject> m_rt_recreated_component{};
     void* m_pt_pipeline_resource{nullptr};
     void* m_dxr_shader_resource{nullptr};
 
@@ -213,88 +208,6 @@ private:
 
 #if defined(REFRAMEWORK_UNIVERSAL) || TDB_VER >= 69
     const ModToggle::Ptr m_shader_playground { ModToggle::create(generate_name("ShaderPlayground"), false) };
-    const ModToggle::Ptr m_ray_tracing_tweaks { ModToggle::create(generate_name("RayTracingTweaks"), false) };
-
-    /*enum class RayTraceType : uint8_t {
-        Disabled = 0,
-        AmbientOcclusion = 1,
-        Hybrid = 2,
-        Pure = 3,
-        PathSpaceFilter = 4,
-        ScreenSpacePhotonMapping = 5,
-        Debug = 6,
-        ASVGF = 7,
-    };*/
-
-    // We will replace this dynamically with reflected data upon loading
-    static inline std::vector<std::string> s_ray_trace_type {
-        "Disabled",
-        "Ambient Occlusion",
-        "Hybrid Path Tracing",
-        "Pure Path Tracing",
-        "Path Space Filter",
-        "Screen Space Photon Mapping",
-        "Debug",
-        "A S V G F",
-    };
-
-    static std::string_view get_ray_trace_type_name(uint8_t type) {
-        if (type >= s_ray_trace_type.size()) {
-            return "Unknown";
-        }
-
-        return s_ray_trace_type[type];
-    }
-
-    static bool is_pt_type(uint8_t type) {
-        const auto name = get_ray_trace_type_name(type);
-
-        if (name == "Hybrid Path Tracing" || name == "Pure Path Tracing") {
-            return true;
-        }
-
-        // Added in TDB73, post dragon's dogma 2
-        if (name == "Prototype Reference") {
-            return true;
-        }
-
-        return false;
-    }
-
-    static bool is_pure_pt_type(uint8_t type) {
-        const auto name = get_ray_trace_type_name(type);
-
-        if (name == "Pure Path Tracing" || name == "Prototype Reference") {
-            return true;
-        }
-
-        return false;
-    }
-
-    static const inline std::vector<std::string> s_bounce_count {
-        "0",
-        "1",
-        "2",
-        "3",
-        "7"
-    };
-
-    static const inline std::vector<std::string> s_samples_per_pixel {
-        "1",
-        "2",
-        "4"
-    };
-
-    const ModCombo::Ptr m_ray_trace_type{ ModCombo::create(generate_name("RayTraceType"), s_ray_trace_type) };
-    const ModToggle::Ptr m_ray_trace_disable_raster_shadows{ ModToggle::create(generate_name("RayTraceDisableRasterShadowsWithPT"), true) };
-    const ModToggle::Ptr m_ray_trace_always_recreate_rt_component{ ModToggle::create(generate_name("RayTraceAlwaysRecreateRTComponent"), false) };
-    bool m_was_shadows_disabled{ false };
-    const ModCombo::Ptr m_ray_trace_clone_type_true{ ModCombo::create(generate_name("RayTraceTrueCloneType"), s_ray_trace_type) };
-    const ModCombo::Ptr m_ray_trace_clone_type_pre{ ModCombo::create(generate_name("RayTraceCloneTypePre"), s_ray_trace_type) };
-    const ModCombo::Ptr m_ray_trace_clone_type_post{ ModCombo::create(generate_name("RayTraceCloneTypePost"), s_ray_trace_type) };
-
-    const ModCombo::Ptr m_bounce_count{ ModCombo::create(generate_name("BounceCount"), s_bounce_count, 1) };
-    const ModCombo::Ptr m_samples_per_pixel{ ModCombo::create(generate_name("SamplesPerPixel"), s_samples_per_pixel, 1) };
 #endif
 
 #if defined(REFRAMEWORK_UNIVERSAL) || defined(RE4)
@@ -324,15 +237,6 @@ private:
 
 #if defined(REFRAMEWORK_UNIVERSAL) || TDB_VER >= 69
         *m_shader_playground,
-        *m_ray_tracing_tweaks,
-        *m_ray_trace_type,
-        *m_ray_trace_disable_raster_shadows,
-        *m_ray_trace_always_recreate_rt_component,
-        *m_ray_trace_clone_type_true,
-        *m_ray_trace_clone_type_pre,
-        *m_ray_trace_clone_type_post,
-        *m_bounce_count,
-        *m_samples_per_pixel,
 #endif
 
 #if defined(REFRAMEWORK_UNIVERSAL) || defined(RE4)

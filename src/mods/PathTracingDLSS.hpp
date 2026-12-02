@@ -7,6 +7,7 @@
 
 #include "Mod.hpp"
 #include "ptdlss/FrameGenInputs.hpp"
+#include "ptdlss/PathTracing.hpp"
 #include "ptdlss/Stage.hpp"
 #include "ptdlss/Upscaler.hpp"
 
@@ -69,6 +70,7 @@ private:
     std::atomic<float> m_far{1000.0f};
 
     ptdlss::Upscaler m_upscaler{};
+    ptdlss::PathTracing m_path_tracing{};
 
     struct Placeholder {
         sdk::renderer::Texture* texture{};
@@ -81,6 +83,12 @@ private:
     std::chrono::steady_clock::time_point m_last_auto_decision{};
     float m_rendered_fps{60.0f};
     uint32_t m_auto_generated{1};
+
+    const ModToggle::Ptr m_pt_enabled{ModToggle::create(generate_name("PathTracing"), false)};
+    const ModCombo::Ptr m_pt_samples{ModCombo::create(generate_name("PathTracingSamples"),
+        {std::begin(ptdlss::PathTracing::SAMPLES), std::end(ptdlss::PathTracing::SAMPLES)}, 0)};
+    const ModCombo::Ptr m_pt_bounces{ModCombo::create(generate_name("PathTracingBounces"),
+        {std::begin(ptdlss::PathTracing::BOUNCES), std::end(ptdlss::PathTracing::BOUNCES)}, 2)};
 
     const ModToggle::Ptr m_sr_enabled{ModToggle::create(generate_name("SuperResolution"), false)};
     const ModCombo::Ptr m_sr_quality{ModCombo::create(generate_name("SuperResolutionQuality"),
@@ -103,6 +111,9 @@ private:
     const ModSlider::Ptr m_dev_jitter_scale_y{ModSlider::create(generate_name("DevJitterScaleY"), -4.0f, 4.0f, 1.0f)};
 
     ValueList m_options{
+        *m_pt_enabled,
+        *m_pt_samples,
+        *m_pt_bounces,
         *m_sr_enabled,
         *m_sr_quality,
         *m_sr_preset,

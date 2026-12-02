@@ -54,72 +54,6 @@ std::shared_ptr<Graphics>& Graphics::get() {
 }
 
 std::optional<std::string> Graphics::on_initialize() {
-    if (sdk::GameIdentity::get().tdb_ver() >= 69) {
-        const auto raytracing_enum = sdk::find_type_definition("via.render.ExperimentalRayTrace.Raytracing");
-
-        if (raytracing_enum == nullptr) {
-            return Mod::on_initialize(); // OK
-        }
-
-        s_ray_trace_type.clear();
-        s_ray_trace_type.push_back("Disabled");
-
-        s_ray_trace_type.resize(raytracing_enum->get_fields().size() + 1);
-
-        int32_t actual_size = 1;
-
-        for (auto f : raytracing_enum->get_fields()) {
-            const auto field_flags = f->get_flags();
-
-            if ((field_flags & (uint16_t)via::clr::FieldFlag::Static) != 0 && (field_flags & (uint16_t)via::clr::FieldFlag::Literal) != 0) {
-                auto raw_data = f->get_data_raw(nullptr, true);
-                int64_t enum_data = 0;
-
-                switch(raytracing_enum->get_valuetype_size()) {
-                    case 1:
-                        enum_data = (int64_t)*(int8_t*)raw_data;
-                        break;
-                    case 2:
-                        enum_data = (int64_t)*(int16_t*)raw_data;
-                        break;
-                    case 4:
-                        enum_data = (int64_t)*(int32_t*)raw_data;
-                        break;
-                    case 8:
-                        enum_data = *(int64_t*)raw_data;
-                        break;
-                    default:
-                        spdlog::error("Unknown enum size: {}", raytracing_enum->get_valuetype_size());
-                        break;
-                }
-
-                if (enum_data < 0 || enum_data + 1 >= s_ray_trace_type.size()) {
-                    spdlog::error("Invalid enum data: {} {}", f->get_name(), enum_data);
-                    continue;
-                }
-
-                auto unfriendly_name = std::string{f->get_name()};
-
-                // Format into a friendly name (Spacing between words)
-                for (size_t i = 1; i < unfriendly_name.size(); ++i) {
-                    if (unfriendly_name[i] >= 'A' && unfriendly_name[i] <= 'Z') {
-                        unfriendly_name.insert(i, " ");
-                        i++;
-                    }
-                }
-
-                s_ray_trace_type[enum_data + 1] = unfriendly_name;
-                ++actual_size;
-            }
-        }
-
-        s_ray_trace_type.resize(actual_size);
-        m_ray_trace_type->recreate_options(s_ray_trace_type);
-        m_ray_trace_clone_type_pre->recreate_options(s_ray_trace_type);
-        m_ray_trace_clone_type_post->recreate_options(s_ray_trace_type);
-        m_ray_trace_clone_type_true->recreate_options(s_ray_trace_type);
-    }
-
     return Mod::on_initialize(); // OK
 }
 
@@ -240,12 +174,8 @@ void Graphics::on_frame() {
     }
 
     if (sdk::GameIdentity::get().tdb_ver() >= 69) {
-        if (m_ray_tracing_tweaks->value()) {
-            setup_path_trace_hook();
-            apply_ray_tracing_tweaks();
-        }
-
         if (m_shader_playground->value()) {
+            setup_path_trace_hook();
             setup_shader_interception_hook();
         }
     }
@@ -310,52 +240,6 @@ void Graphics::on_draw_ui() {
     }
 
     if (sdk::GameIdentity::get().tdb_ver() >= 69) {
-        ImGui::SetNextItemOpen(true, ImGuiCond_::ImGuiCond_Once);
-        if (ImGui::TreeNode("Ray Tracing Tweaks")) {
-            m_ray_tracing_tweaks->draw("Enable Ray Tracing Tweaks");
-
-            if (m_ray_tracing_tweaks->value()) {
-                m_ray_trace_disable_raster_shadows->draw("Disable Raster Shadows (with PT)");
-                m_ray_trace_always_recreate_rt_component->draw("Always Recreate RT Component");
-                // Description of the above option
-                if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("Recreates the RT component. Useful if Ray Tracing Tweaks is not working.");
-                }
-                m_ray_trace_type->draw("Ray Trace Type");
-
-                const auto clone_tooltip = 
-                        "Can draw another RT pass over the main RT pass. Useful for hybrid rendering.\n"
-                        "Example: Set Ray Trace Type to Pure and Ray Trace Clone Type to ASVGF. This adds RTGI to the path traced image.\n"
-                        "Path Space Filter is also another good alternative for RTGI but it costs more performance.\n";
-
-                m_ray_trace_clone_type_pre->draw("Ray Trace Clone Type Pre");
-                if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip(clone_tooltip);
-                }
-
-                m_ray_trace_clone_type_post->draw("Ray Trace Clone Type Post");
-                if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip(clone_tooltip);
-                }
-                
-                m_ray_trace_clone_type_true->draw("Ray Trace Clone Type True");
-                if (ImGui::IsItemHovered()) {
-                    const auto true_tooltip =
-                        "Uses a completely separate RT component instead of re-using the main RT component.\n"
-                        "Might crash or have other issues. Use with caution.\n";
-                    ImGui::SetTooltip(true_tooltip);
-                }
-
-                // Hybrid/pure
-                if (is_pt_type(m_ray_trace_type->value()) || is_pt_type(m_ray_trace_clone_type_true->value())) {
-                    m_bounce_count->draw("Bounce Count");
-                    m_samples_per_pixel->draw("Samples Per Pixel");
-                }
-            }
-
-            ImGui::TreePop();
-        }
-
         ImGui::SetNextItemOpen(true, ImGuiCond_::ImGuiCond_Once);
         if (ImGui::TreeNode("Shader Playground")) {
             m_shader_playground->draw("Enable Shader Playground");
@@ -1187,193 +1071,17 @@ void Graphics::setup_path_trace_hook() {
     spdlog::info("[Graphics] Path trace hook set up");
 }
 
-void Graphics::setup_rt_component() {
-    static const auto rt_t = sdk::find_type_definition("via.render.ExperimentalRayTrace");
-
-    if (rt_t == nullptr) {
-        return;
-    }
-    
-    const auto camera = sdk::get_primary_camera();
-
-    if (camera == nullptr) {
-        return;
-    }
-
-    const auto game_object = camera->get_game_object();
-
-    if (game_object == nullptr || game_object->get_transform() == nullptr) {
-        return;
-    }
-
-    const auto go_name = game_object->get_name();
-
-    if ((!go_name.starts_with("Main") && !go_name.starts_with("main")) && !go_name.contains("DefaultCamera")) {
-        return;
-    }
-
-    auto rt_component = game_object->get_transform()->find<REComponent>(rt_t->get_type());
-    
-    // Attempt to create the component if it doesn't exist
-    if (rt_component == nullptr || (m_ray_trace_always_recreate_rt_component->value() && m_rt_recreated_component.get() != (sdk::ManagedObject*)rt_component)) {
-        if (rt_component != nullptr) {
-            sdk::call_object_func_easy<void*>(rt_component, "destroy", rt_component);
-        }
-
-        rt_component = sdk::call_object_func_easy<REComponent*>(game_object, "createComponent(System.Type)", rt_t->get_runtime_type());
-
-        if (rt_component != nullptr) {
-            spdlog::info("[Graphics] Successfully created new RT component @ {:x}", (uintptr_t)rt_component);
-            m_rt_recreated_component = (sdk::ManagedObject*)rt_component;
-        }
-    }
-
-    if (rt_component == nullptr) {
-        m_rt_component.reset();
-        return;
-    }
-
-    if (m_rt_component.get() != (sdk::ManagedObject*)rt_component) {
-        m_rt_component = (sdk::ManagedObject*)rt_component;
-    }
-
-    if (m_rt_cloned_component.get() == nullptr && m_ray_trace_clone_type_true->value() > 0) {
-        m_rt_cloned_component = (sdk::ManagedObject*)rt_t->create_instance_full(false);
-
-        if (m_rt_cloned_component.get() != nullptr) {
-            spdlog::info("[Graphics] Successfully cloned RT component @ {:x}", (uintptr_t)m_rt_cloned_component.get());
-        }
-    }
-}
-
-void Graphics::apply_ray_tracing_tweaks() {
-    setup_rt_component();
-
-    if (m_rt_component == nullptr) {
-        return;
-    }
-
-    static const auto rt_t = sdk::find_type_definition("via.render.ExperimentalRayTrace");
-
-    if (rt_t == nullptr) {
-        return;
-    }
-
-    static const auto set_RaytracingMode = rt_t->get_method("set_RaytracingMode");
-    static const auto setBounce = rt_t->get_method("setBounce") != nullptr? rt_t->get_method("setBounce") : rt_t->get_method("set_RayBounce");
-    static const auto setSpp = rt_t->get_method("setSpp");
-    static const auto set_enabled = rt_t->get_method("set_Enabled");
-
-    bool any_pt = false;
-
-    static const auto renderer_t = sdk::find_type_definition("via.render.Renderer");
-
-    static const auto set_DynamicShadowEnable = renderer_t != nullptr ? renderer_t->get_method("set_DynamicShadowEnable") : nullptr;
-    static const auto get_DynamicShadowEnable = renderer_t != nullptr ? renderer_t->get_method("get_DynamicShadowEnable") : nullptr;
-
-    const auto context = sdk::get_thread_context();
-
-    auto fix = [this, &any_pt, &context](sdk::ManagedObject* target, int32_t rt_type) {
-        if (target == nullptr) {
-            return;
-        }
-
-        if (set_enabled != nullptr) {
-            if (rt_type == 0) {
-                // Just turn it off
-                set_enabled->call<void>(context, target, false);
-                return;
-            }
-
-            set_enabled->call<void>(context, target, true); // Some games have this disabled.
-        }
-
-        const auto is_pure_pt = is_pure_pt_type(rt_type);
-
-        if (set_RaytracingMode != nullptr && rt_type > 0) {
-            any_pt = any_pt || is_pure_pt;
-            set_RaytracingMode->call<void>(context, target, rt_type - 1);
-
-            if (is_pure_pt && m_ray_trace_disable_raster_shadows->value()) {
-                if (get_DynamicShadowEnable != nullptr && set_DynamicShadowEnable != nullptr) {
-                    const bool is_shadow_enabled = get_DynamicShadowEnable->call<bool>(context);
-                    
-                    if (is_shadow_enabled) {
-                        set_DynamicShadowEnable->call<void>(context, false);
-                    }
-
-                    m_was_shadows_disabled = true;
-                }
-            }
-        }
-
-        if (is_pt_type(rt_type)) { // hybrid or any pure
-            if (setBounce != nullptr) {
-                setBounce->call<void>(context, target, m_bounce_count->value());
-            }
-
-            if (setSpp != nullptr) {
-                setSpp->call<void>(context, target, m_samples_per_pixel->value());
-            }
-        }
-    };
-
-    fix(m_rt_component.get(), m_ray_trace_type->value());
-    fix(m_rt_cloned_component.get(), m_ray_trace_clone_type_true->value());
-
-    // Restore shadows if they were disabled
-    if ((!any_pt || !m_ray_trace_disable_raster_shadows->value()) && m_was_shadows_disabled && set_DynamicShadowEnable != nullptr) {
-        spdlog::info("[Graphics] Restoring shadows");
-        set_DynamicShadowEnable->call<void>(context, true);
-        m_was_shadows_disabled = false;
-    }
-}
-
 void* Graphics::rt_draw_hook(REComponent* rt, void* draw_context, void* r8, void* r9) {
     auto& graphics = Graphics::get();
 
     const auto og = graphics->m_rt_draw_hook->get_original<decltype(rt_draw_hook)>();
 
-    if (graphics->m_rt_cloned_component.get() == nullptr) {
-        return og(rt, draw_context, r8, r9);
-    }
-
-    if (graphics->m_ray_tracing_tweaks->value() && graphics->m_ray_trace_clone_type_true->value() > 0) {
-        static std::recursive_mutex mtx{};
-        std::scoped_lock _{mtx};
-
-        auto go = rt->get_game_object();
-
-        if (go == nullptr || go->get_transform() == nullptr) {
-            return og(rt, draw_context, r8, r9);
-        }
-
-        static auto rt_t = sdk::find_type_definition("via.render.ExperimentalRayTrace");
-
-        if (rt_t == nullptr) {
-            return og(rt, draw_context, r8, r9);
-        }
-
-        auto replaceable_rt = go->get_transform()->find_replaceable<REComponent>(rt_t->get_type());
-
-        // The cursed part of the code
-        if (replaceable_rt != nullptr) {
-            *replaceable_rt = (REComponent*)graphics->m_rt_cloned_component.get();
-            og((REComponent*)graphics->m_rt_cloned_component.get(), draw_context, r8, r9);
-            *replaceable_rt = rt;
-        }
-    }
-
-    const auto result = og(rt, draw_context, r8, r9);
-
-    return result;
+    return og(rt, draw_context, r8, r9);
 }
 
 void* Graphics::rt_draw_impl_hook(void* rt_impl, void* draw_context, void* r8, void* r9, void* unk) {
     auto& graphics = Graphics::get();
 
-    uint8_t& ray_tracing_mode = *(uint8_t*)((uintptr_t)rt_impl + graphics->m_rt_type_offset.value());
-    const auto old_mode = ray_tracing_mode;
     const auto og = graphics->m_rt_draw_impl_hook->get_original<decltype(rt_draw_impl_hook)>();
 
     if (graphics->m_within_rt_draw) {
@@ -1390,22 +1098,10 @@ void* Graphics::rt_draw_impl_hook(void* rt_impl, void* draw_context, void* r8, v
         .unk = unk
     };
 
-    if (graphics->m_ray_tracing_tweaks->value() && graphics->m_ray_trace_clone_type_pre->value() > 0) {
-        ray_tracing_mode = graphics->m_ray_trace_clone_type_pre->value() - 1;
-        og(rt_impl, draw_context, r8, r9, unk);
-        ray_tracing_mode = old_mode;
-    }
-
     void* result = og(rt_impl, draw_context, r8, r9, unk);
     /*if (!(ray_tracing_mode == 2 && graphics->m_pt_pipeline_resource != nullptr)) {
         result = og(rt_impl, draw_context, r8, r9, unk);
     }*/
-
-    if (graphics->m_ray_tracing_tweaks->value() && graphics->m_ray_trace_clone_type_post->value() > 0) {
-        ray_tracing_mode = graphics->m_ray_trace_clone_type_post->value() - 1;
-        og(rt_impl, draw_context, r8, r9, unk);
-        ray_tracing_mode = old_mode;
-    }
 
     graphics->m_within_rt_draw = false;
 

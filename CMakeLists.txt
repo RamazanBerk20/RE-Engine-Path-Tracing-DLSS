@@ -1664,6 +1664,8 @@ if(REF_BUILD_FRAMEWORK AND CMAKE_SIZEOF_VOID_P EQUAL 8) # build-framework
 		"src/mods/ptdlss/FrameGenInputs.cpp"
 		"src/mods/ptdlss/FrameGenInputs.hpp"
 		"src/mods/ptdlss/NativeStage.cpp"
+		"src/mods/ptdlss/PathTracing.cpp"
+		"src/mods/ptdlss/PathTracing.hpp"
 		"src/mods/ptdlss/Re4Stage.cpp"
 		"src/mods/ptdlss/Re8Stage.cpp"
 		"src/mods/ptdlss/Stage.cpp"
