@@ -209,6 +209,11 @@ template <size_t N, typename... Args> HRESULT WINAPI create_factory_hook(Args...
 } // namespace
 
 void install_early_hooks() {
+    // Escape hatch: with this file next to the game, the mod leaves device and swapchain creation alone.
+    if (GetFileAttributesW(L"reframework\\ptdlss_disable.txt") != INVALID_FILE_ATTRIBUTES) {
+        return;
+    }
+
     const auto dxgi = GetModuleHandleA("dxgi.dll");
 
     if (dxgi == nullptr) {
