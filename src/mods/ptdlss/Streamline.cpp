@@ -69,7 +69,9 @@ bool called_by_game(void* return_address) {
 
 // ID3D12Device::CreateCommandQueue
 HRESULT STDMETHODCALLTYPE create_command_queue_hook(ID3D12Device* device, const D3D12_COMMAND_QUEUE_DESC* desc, REFIID riid, void** queue) {
-    if (device == g_game_device && g_proxy_device != nullptr && !g_inside_streamline) {
+    // The device is shared by everything in the process (under vkd3d-proton REFramework's throwaway device is the
+    // same object), so the caller decides: only the game's own queues are Streamline's business.
+    if (device == g_game_device && g_proxy_device != nullptr && !g_inside_streamline && called_by_game(_ReturnAddress())) {
         g_inside_streamline = true;
         const auto result = g_proxy_device->CreateCommandQueue(desc, riid, queue);
         g_inside_streamline = false;
@@ -80,8 +82,17 @@ HRESULT STDMETHODCALLTYPE create_command_queue_hook(ID3D12Device* device, const 
 }
 
 // True when the swapchain is the game's own Direct3D 12 one and has to be created by Streamline.
-bool wants_streamline_swapchain(IUnknown* queue, void* return_address) {
-    if (g_inside_streamline || g_proxy_device == nullptr || queue == nullptr || !called_by_game(return_address)) {
+// The caller's address says nothing here: REFramework hooks the same factory function and calls through.
+bool wants_streamline_swapchain(IUnknown* queue, HWND hwnd) {
+    if (g_inside_streamline || g_proxy_device == nullptr || queue == nullptr || hwnd == nullptr || hwnd == GetDesktopWindow()) {
+        return false;
+    }
+
+    // REFramework finds the swapchain's functions by creating a throwaway one on a window of its own.
+    char window_class[64]{};
+    GetClassNameA(hwnd, window_class, sizeof(window_class));
+
+    if (std::string_view{window_class}.starts_with("REFRAMEWORK")) {
         return false;
     }
 
@@ -105,7 +116,7 @@ template <typename T> T* upgrade_factory(T* factory) {
 
 // IDXGIFactory::CreateSwapChain
 HRESULT STDMETHODCALLTYPE create_swapchain_hook(IDXGIFactory* factory, IUnknown* queue, DXGI_SWAP_CHAIN_DESC* desc, IDXGISwapChain** swapchain) {
-    if (wants_streamline_swapchain(queue, _ReturnAddress())) {
+    if (desc != nullptr && wants_streamline_swapchain(queue, desc->OutputWindow)) {
         if (const auto proxy = upgrade_factory(factory); proxy != nullptr) {
             g_inside_streamline = true;
             const auto result = proxy->CreateSwapChain(queue, desc, swapchain);
@@ -122,7 +133,7 @@ HRESULT STDMETHODCALLTYPE create_swapchain_hook(IDXGIFactory* factory, IUnknown*
 // IDXGIFactory2::CreateSwapChainForHwnd
 HRESULT STDMETHODCALLTYPE create_swapchain_for_hwnd_hook(IDXGIFactory2* factory, IUnknown* queue, HWND hwnd, const DXGI_SWAP_CHAIN_DESC1* desc,
                                                          const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* fullscreen_desc, IDXGIOutput* output, IDXGISwapChain1** swapchain) {
-    if (wants_streamline_swapchain(queue, _ReturnAddress())) {
+    if (wants_streamline_swapchain(queue, hwnd)) {
         if (const auto proxy = upgrade_factory(factory); proxy != nullptr) {
             g_inside_streamline = true;
             const auto result = proxy->CreateSwapChainForHwnd(queue, hwnd, desc, fullscreen_desc, output, swapchain);

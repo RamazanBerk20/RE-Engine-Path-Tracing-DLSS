@@ -67,7 +67,7 @@ void PathTracingDLSS::on_draw_ui() {
 }
 
 void PathTracingDLSS::on_scene_layer_update(sdk::renderer::layer::Scene* scene, void* render_context) {
-    if (!m_upscaling_active || scene->get_camera() != sdk::get_primary_camera()) {
+    if (!m_upscaling_active || m_stage->engine_jitters() || scene->get_camera() != sdk::get_primary_camera()) {
         return;
     }
 
@@ -139,6 +139,16 @@ void PathTracingDLSS::on_scene_layer_update(sdk::renderer::layer::Scene* scene, 
     }
 }
 
+bool PathTracingDLSS::on_pre_post_effect_layer_draw(sdk::renderer::layer::PostEffect* layer, void* render_context) {
+    const auto scene = (sdk::renderer::layer::Scene*)layer->get_parent();
+
+    if (m_upscaling_active && scene != nullptr && scene->get_camera() == sdk::get_primary_camera()) {
+        m_stage->on_pre_post_effects(scene, (sdk::renderer::RenderContext*)render_context);
+    }
+
+    return true;
+}
+
 void PathTracingDLSS::on_pre_application_entry(void* entry, const char* name, size_t hash) {
     if (hash == "BeginRendering"_fnv) {
         poll_command_file();
@@ -163,35 +173,6 @@ PathTracingDLSS::Quality PathTracingDLSS::resolve_quality() const {
     return height > 1440 ? Quality::Performance : Quality::Quality;
 }
 
-void PathTracingDLSS::set_render_scale(float scale) {
-    static const auto renderer_t = sdk::find_type_definition("via.render.Renderer");
-    static const auto config_t = sdk::find_type_definition("via.render.RenderConfig");
-    static const auto get_config = renderer_t != nullptr ? renderer_t->get_method("get_RenderConfig") : nullptr;
-    static const auto get_rate = config_t != nullptr ? config_t->get_method("get_ImageQualityRate") : nullptr;
-    static const auto set_rate = config_t != nullptr ? config_t->get_method("set_ImageQualityRate") : nullptr;
-
-    if (get_config == nullptr || get_rate == nullptr || set_rate == nullptr) {
-        return;
-    }
-
-    const auto context = sdk::get_thread_context();
-    const auto config = get_config->call<::REManagedObject*>(context, renderer_t->get_instance());
-
-    if (config == nullptr) {
-        return;
-    }
-
-    const auto current = get_rate->call<float>(context, config);
-
-    if (!m_game_render_scale) {
-        m_game_render_scale = current;
-    }
-
-    if (current != scale) {
-        set_rate->call<void*>(context, config, scale);
-    }
-}
-
 void PathTracingDLSS::update_upscaling() {
     if (!g_framework->is_dx12()) {
         return;
@@ -206,28 +187,27 @@ void PathTracingDLSS::update_upscaling() {
     if (!m_tried_setup) {
         m_tried_setup = true;
 
+        // Streamline is normally up already, from the moment the game created its device.
         if (ptdlss::streamline::init() && ptdlss::streamline::attach(device) && ptdlss::CmdListHook::install(device)) {
-            m_native_stage = ptdlss::native_stage::install([this](auto context, auto scene, const auto& inputs) { on_native_evaluate(context, scene, inputs); });
+            m_stage = ptdlss::create_stage([this](auto context, auto scene, const auto& inputs) { on_stage_evaluate(context, scene, inputs); });
         }
     }
 
-    const auto active = m_native_stage && m_sr_enabled->value() && ptdlss::streamline::is_supported(sl::kFeatureDLSS);
+    if (m_stage == nullptr) {
+        return;
+    }
 
-    ptdlss::native_stage::set_enabled(active, m_dev_before_post->value());
+    static constexpr float SCALES[]{1.0f, 1.0f, 2.0f / 3.0f, 0.58f, 0.5f, 1.0f / 3.0f};
+    const auto active = m_sr_enabled->value() && ptdlss::streamline::is_supported(sl::kFeatureDLSS);
+
+    m_render_scale = SCALES[(int32_t)resolve_quality()];
+    m_stage->update(active, m_render_scale);
 
     if (active) {
-        // The engine's own render scale setting is how its DLSS stage chooses the input resolution.
-        static constexpr float SCALES[]{1.0f, 1.0f, 2.0f / 3.0f, 0.58f, 0.5f, 1.0f / 3.0f};
-        m_render_scale = SCALES[(int32_t)resolve_quality()];
-        set_render_scale(m_render_scale);
-
         if (const auto camera = sdk::get_primary_camera(); camera != nullptr) {
             m_near = sdk::call_object_func_easy<float>(camera, "get_NearClipPlane");
             m_far = sdk::call_object_func_easy<float>(camera, "get_FarClipPlane");
         }
-    } else if (m_upscaling_active && m_game_render_scale) {
-        set_render_scale(*m_game_render_scale);
-        m_game_render_scale.reset();
     }
 
     m_upscaling_active = active;
@@ -264,17 +244,24 @@ sdk::renderer::Texture* PathTracingDLSS::get_placeholder(size_t slot, sdk::rende
     return placeholder.texture;
 }
 
-void PathTracingDLSS::on_native_evaluate(sdk::renderer::RenderContext* context, sdk::renderer::layer::Scene* scene, const ptdlss::native_stage::Inputs& inputs) {
+void PathTracingDLSS::on_stage_evaluate(sdk::renderer::RenderContext* context, sdk::renderer::layer::Scene* scene, const ptdlss::StageInputs& inputs) {
     const auto native = [](sdk::renderer::Texture* texture) -> ID3D12Resource* {
         const auto container = texture != nullptr ? texture->get_d3d12_resource_container() : nullptr;
         return container != nullptr ? container->get_native_resource() : nullptr;
     };
+
+    // Rendering at display size: the engine has one image and DLSS anti-aliases it in place.
+    const auto in_place = inputs.color == inputs.output;
 
     sdk::renderer::Texture* const textures[]{inputs.color, inputs.depth, inputs.motion, inputs.exposure, inputs.output};
     ID3D12Resource* resources[std::size(textures)]{};
     sdk::renderer::Texture* placeholders[std::size(textures)]{};
 
     for (size_t i = 0; i < std::size(textures); ++i) {
+        if (textures[i] == nullptr && i == 3) {
+            continue; // exposure is optional
+        }
+
         resources[i] = native(textures[i]);
         placeholders[i] = textures[i] != nullptr ? get_placeholder(i, textures[i]) : nullptr;
 
@@ -286,6 +273,20 @@ void PathTracingDLSS::on_native_evaluate(sdk::renderer::RenderContext* context, 
     const auto output_desc = inputs.output->get_desc();
     m_output_height = output_desc->height;
 
+    // While the engine changes resolution its sizes and textures disagree for a frame or two. DLSS reading past
+    // the end of a texture faults the GPU, so such a frame is left to the engine's own image.
+    for (const auto texture : {inputs.color, inputs.depth, inputs.motion}) {
+        const auto desc = texture->get_desc();
+
+        if (inputs.width == 0 || inputs.height == 0 || desc->width < inputs.width || desc->height < inputs.height) {
+            return;
+        }
+    }
+
+    if (output_desc->width < inputs.width || output_desc->height < inputs.height) {
+        return;
+    }
+
     ptdlss::UpscaleFrame frame{};
     frame.color = resources[0];
     frame.depth = resources[1];
@@ -295,12 +296,14 @@ void PathTracingDLSS::on_native_evaluate(sdk::renderer::RenderContext* context, 
     frame.render_width = inputs.width;
     frame.render_height = inputs.height;
 
-    static constexpr sl::DLSSMode MODES[]{sl::DLSSMode::eMaxQuality, sl::DLSSMode::eDLAA, sl::DLSSMode::eMaxQuality, sl::DLSSMode::eBalanced,
-        sl::DLSSMode::eMaxPerformance, sl::DLSSMode::eUltraPerformance};
+    // The mode follows the resolution the engine really rendered this frame at, which lags a setting change.
+    const auto ratio = (float)inputs.height / (float)output_desc->height;
+    const auto mode = ratio > 0.9f ? sl::DLSSMode::eDLAA : ratio > 0.62f ? sl::DLSSMode::eMaxQuality : ratio > 0.54f ? sl::DLSSMode::eBalanced :
+                      ratio > 0.4f ? sl::DLSSMode::eMaxPerformance : sl::DLSSMode::eUltraPerformance;
     const auto preset = (sl::DLSSPreset)m_sr_preset->value(); // the combo is in the enum's order
 
     auto& options = frame.options;
-    options.mode = MODES[(int32_t)resolve_quality()];
+    options.mode = mode;
     options.outputWidth = output_desc->width;
     options.outputHeight = output_desc->height;
     options.colorBuffersHDR = sl::Boolean::eTrue;
@@ -333,10 +336,11 @@ void PathTracingDLSS::on_native_evaluate(sdk::renderer::RenderContext* context, 
     constants.clipToCameraView = to_sl(info->inverse_projection_matrix);
     constants.clipToPrevClip = to_sl(clip_to_prev_clip);
     constants.prevClipToClip = to_sl(glm::inverse(clip_to_prev_clip));
-    constants.jitterOffset = {m_jitter.x * m_dev_jitter_scale_x->value(), m_jitter.y * m_dev_jitter_scale_y->value()};
-    // The engine's conversion pass writes motion in render pixels (previous position minus current, y down), which
-    // is DLSS's own convention; Streamline wants it as a fraction of the image.
-    constants.mvecScale = {m_dev_motion_scale_x->value() / (float)inputs.width, m_dev_motion_scale_y->value() / (float)inputs.height};
+    const auto jitter = inputs.jitter.value_or(m_jitter);
+    constants.jitterOffset = {jitter.x * m_dev_jitter_scale_x->value(), jitter.y * m_dev_jitter_scale_y->value()};
+    // Streamline wants motion as a fraction of the image.
+    constants.mvecScale = {inputs.motion_scale.x * m_dev_motion_scale_x->value() / (float)inputs.width,
+        inputs.motion_scale.y * m_dev_motion_scale_y->value() / (float)inputs.height};
     constants.cameraPinholeOffset = {0.0f, 0.0f};
     constants.cameraRight = {camera[0][0], camera[0][1], camera[0][2]};
     constants.cameraUp = {camera[1][0], camera[1][1], camera[1][2]};
@@ -365,15 +369,21 @@ void PathTracingDLSS::on_native_evaluate(sdk::renderer::RenderContext* context, 
     }
 
     if (static uint32_t frames{}; frames++ % 240 < 4) {
-        spdlog::info("[PathTracingDLSS] frame {}: {}x{} jitter ({}, {}) reset {}", frames, inputs.width, inputs.height, constants.jitterOffset.x,
-            constants.jitterOffset.y, inputs.reset);
+        spdlog::info("[PathTracingDLSS] frame {}: {}x{} -> {}x{} jitter ({}, {}) reset {} in place {}", frames, inputs.width, inputs.height,
+            output_desc->width, output_desc->height, constants.jitterOffset.x, constants.jitterOffset.y, inputs.reset, in_place);
     }
 #endif
 
+    if (m_dev_skip_evaluate->value()) {
+        return;
+    }
+
     // Each "copy" makes the engine put its texture into a known state; none of them is really performed.
-    for (size_t i = 0; i < 4; ++i) {
-        context->copy_texture(placeholders[i], textures[i]);
-        ptdlss::CmdListHook::push({native(placeholders[i]), resources[i]});
+    for (size_t i = in_place ? 1 : 0; i < 4; ++i) {
+        if (textures[i] != nullptr) {
+            context->copy_texture(placeholders[i], textures[i]);
+            ptdlss::CmdListHook::push({native(placeholders[i]), resources[i]});
+        }
     }
 
     context->copy_texture(inputs.output, placeholders[4]);

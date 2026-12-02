@@ -24,6 +24,8 @@ bool same_options(const sl::DLSSOptions& a, const sl::DLSSOptions& b) {
 } // namespace
 
 bool Upscaler::ensure_output(ID3D12GraphicsCommandList* list, ID3D12Resource* like) {
+    std::erase_if(m_retired, [](auto& retired) { return --retired.second == 0; });
+
     auto desc = like->GetDesc();
 
     if (m_output != nullptr) {
@@ -44,9 +46,11 @@ bool Upscaler::ensure_output(ID3D12GraphicsCommandList* list, ID3D12Resource* li
     D3D12_HEAP_PROPERTIES heap{};
     heap.Type = D3D12_HEAP_TYPE_DEFAULT;
 
-    // The previous texture may still be used by a frame the GPU has not finished; the ComPtr only drops our
-    // reference and D3D12 keeps the resource alive until its last command list is done.
-    m_output.Reset();
+    // Command lists recorded for earlier frames may not have run on the GPU yet and still use the old texture.
+    // Direct3D 12 does not keep it alive for them, so it is only let go a good number of frames later.
+    if (m_output != nullptr) {
+        m_retired.emplace_back(std::move(m_output), RETIRE_FRAMES);
+    }
 
     if (const auto hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&m_output)); FAILED(hr)) {
         spdlog::error("[Upscaler] Failed to create the {}x{} output texture (format {}): {:x}", desc.Width, desc.Height, (uint32_t)desc.Format, (uint32_t)hr);
@@ -85,7 +89,7 @@ void Upscaler::log_motion(ID3D12GraphicsCommandList* list, const UpscaleFrame& f
         }
     } else {
         uint16_t* data{};
-        const D3D12_RANGE range{0, 4};
+        const D3D12_RANGE range{0, 8};
 
         if (SUCCEEDED(buffer->Map(0, &range, (void**)&data))) {
             const auto half_to_float = [](uint16_t h) {
@@ -94,10 +98,12 @@ void Upscaler::log_motion(ID3D12GraphicsCommandList* list, const UpscaleFrame& f
                 const auto value = exponent == 0 ? std::ldexp((float)mantissa, -24) : std::ldexp((float)(mantissa | 0x400), exponent - 25);
                 return (h & 0x8000) != 0 ? -value : value;
             };
+            const auto is_float = frame.motion->GetDesc().Format == DXGI_FORMAT_R16G16_FLOAT;
+            const auto value = [&](size_t i) { return is_float ? half_to_float(data[i]) : (float)(int16_t)data[i] / 32767.0f; };
 
             if (m_motion_frame % 30 == 0) {
-                spdlog::info("[Upscaler] motion at centre: texture ({}, {}) expected clip ({}, {}) render {}x{}", half_to_float(data[0]), half_to_float(data[1]),
-                    m_motion_expected[slot][0], m_motion_expected[slot][1], frame.render_width, frame.render_height);
+                spdlog::info("[Upscaler] motion at centre: texture ({}, {}, {}, {}) expected clip ({}, {}) render {}x{}", value(0), value(1),
+                    is_float ? 0.0f : value(2), is_float ? 0.0f : value(3), m_motion_expected[slot][0], m_motion_expected[slot][1], frame.render_width, frame.render_height);
             }
 
             buffer->Unmap(0, nullptr);
@@ -110,7 +116,7 @@ void Upscaler::log_motion(ID3D12GraphicsCommandList* list, const UpscaleFrame& f
     D3D12_TEXTURE_COPY_LOCATION dst{};
     dst.pResource = buffer.Get();
     dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-    dst.PlacedFootprint.Footprint = {DXGI_FORMAT_R16G16_FLOAT, 1, 1, 1, 256};
+    dst.PlacedFootprint.Footprint = {frame.motion->GetDesc().Format, 1, 1, 1, 256};
 
     D3D12_TEXTURE_COPY_LOCATION src{};
     src.pResource = frame.motion;
@@ -133,6 +139,18 @@ void Upscaler::evaluate(ID3D12GraphicsCommandList* list, const UpscaleFrame& fra
             m_logged_error = true;
         }
     };
+
+    // Last line of defence against a size mismatch (see PathTracingDLSS::on_stage_evaluate): the textures as
+    // Direct3D sees them must cover what DLSS is told to read and write.
+    const auto covers = [](ID3D12Resource* resource, uint32_t width, uint32_t height) {
+        const auto desc = resource->GetDesc();
+        return desc.Width >= width && desc.Height >= height;
+    };
+
+    if (!covers(frame.color, frame.render_width, frame.render_height) || !covers(frame.depth, frame.render_width, frame.render_height) ||
+        !covers(frame.motion, frame.render_width, frame.render_height) || !covers(frame.output, frame.options.outputWidth, frame.options.outputHeight)) {
+        return;
+    }
 
     if (!ensure_output(list, frame.output)) {
         return;
@@ -164,7 +182,8 @@ void Upscaler::evaluate(ID3D12GraphicsCommandList* list, const UpscaleFrame& fra
     const sl::Extent render_extent{0, 0, frame.render_width, frame.render_height};
     const sl::Extent output_extent{0, 0, frame.options.outputWidth, frame.options.outputHeight};
 
-    sl::Resource color{sl::ResourceType::eTex2d, frame.color, nullptr, nullptr, D3D12_RESOURCE_STATE_COPY_SOURCE};
+    sl::Resource color{sl::ResourceType::eTex2d, frame.color, nullptr, nullptr,
+        (uint32_t)(frame.color == frame.output ? D3D12_RESOURCE_STATE_COPY_DEST : D3D12_RESOURCE_STATE_COPY_SOURCE)};
     sl::Resource depth{sl::ResourceType::eTex2d, frame.depth, nullptr, nullptr, D3D12_RESOURCE_STATE_COPY_SOURCE};
     sl::Resource motion{sl::ResourceType::eTex2d, frame.motion, nullptr, nullptr, D3D12_RESOURCE_STATE_COPY_SOURCE};
     sl::Resource exposure{sl::ResourceType::eTex2d, frame.exposure, nullptr, nullptr, D3D12_RESOURCE_STATE_COPY_SOURCE};

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <mutex>
+#include <vector>
 
 #include <d3d12.h>
 #include <wrl/client.h>
@@ -11,7 +12,8 @@ namespace ptdlss {
 // Everything one frame of DLSS needs. Filled while the engine records the frame, used later on the engine's
 // render thread when the frame's command list reaches the upscale point.
 struct UpscaleFrame {
-    // Inputs are in COPY_SOURCE and output in COPY_DEST when evaluate() runs (see CmdListHook).
+    // Inputs are in COPY_SOURCE and output in COPY_DEST when evaluate() runs (see CmdListHook). When color and
+    // output are the same texture (rendering at display size) it is in COPY_DEST.
     ID3D12Resource* color{};
     ID3D12Resource* depth{};
     ID3D12Resource* motion{};
@@ -43,6 +45,8 @@ private:
     // Streamline's DLSS calls are not thread safe; this covers all of them.
     std::mutex m_mutex{};
     ComPtr<ID3D12Resource> m_output{}; // DLSS writes here: it needs a UAV, which the engine's target may not allow
+    static constexpr uint32_t RETIRE_FRAMES = 60;
+    std::vector<std::pair<ComPtr<ID3D12Resource>, uint32_t>> m_retired{}; // replaced outputs and the frames they have left
     sl::DLSSOptions m_options{};
     bool m_options_set{};
     bool m_logged_error{};
