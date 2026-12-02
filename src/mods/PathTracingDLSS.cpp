@@ -57,6 +57,7 @@ void PathTracingDLSS::on_draw_ui() {
         } else {
             m_sr_enabled->draw("Enabled");
             m_sr_quality->draw("Quality");
+            m_sr_sharpness->draw("Sharpness");
             m_sr_preset->draw("Model preset");
         }
 
@@ -520,6 +521,8 @@ void PathTracingDLSS::on_stage_evaluate(sdk::renderer::RenderContext* context, s
     const auto mode = ratio > 0.9f ? sl::DLSSMode::eDLAA : ratio > 0.62f ? sl::DLSSMode::eMaxQuality : ratio > 0.54f ? sl::DLSSMode::eBalanced :
                       ratio > 0.4f ? sl::DLSSMode::eMaxPerformance : sl::DLSSMode::eUltraPerformance;
     const auto preset = (sl::DLSSPreset)m_sr_preset->value(); // the combo is in the enum's order
+
+    frame.sharpness = m_sr_sharpness->value();
 
     auto& options = frame.options;
     options.mode = mode;

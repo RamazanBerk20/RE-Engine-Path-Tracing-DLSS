@@ -2,10 +2,14 @@
 
 #include <sl_helpers.h>
 
+#include "ComputePass.hpp"
 #include "Upscaler.hpp"
+#include "shaders/sharpen.inc"
 
 namespace ptdlss {
 namespace {
+ComputePass g_sharpen{g_sharpen_shader};
+
 void transition(ID3D12GraphicsCommandList* list, ID3D12Resource* resource, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after) {
     D3D12_RESOURCE_BARRIER barrier{};
     barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -50,9 +54,12 @@ bool Upscaler::ensure_output(ID3D12GraphicsCommandList* list, ID3D12Resource* li
     // Direct3D 12 does not keep it alive for them, so it is only let go a good number of frames later.
     if (m_output != nullptr) {
         m_retired.emplace_back(std::move(m_output), RETIRE_FRAMES);
+        m_retired.emplace_back(std::move(m_sharpened), RETIRE_FRAMES);
     }
 
-    if (const auto hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&m_output)); FAILED(hr)) {
+    if (const auto hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&m_output));
+        FAILED(hr) || FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&m_sharpened)))) {
+        m_output.Reset();
         spdlog::error("[Upscaler] Failed to create the {}x{} output texture (format {}): {:x}", desc.Width, desc.Height, (uint32_t)desc.Format, (uint32_t)hr);
         return false;
     }
@@ -203,8 +210,27 @@ void Upscaler::evaluate(ID3D12GraphicsCommandList* list, const UpscaleFrame& fra
         return fail("slEvaluateFeature", result);
     }
 
+    const auto result = finish(list, frame.sharpness);
+    list->CopyResource(frame.output, result);
+    transition(list, result, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+}
+
+ID3D12Resource* Upscaler::finish(ID3D12GraphicsCommandList* list, float sharpness) {
+    if (sharpness > 0.0f) {
+        const auto desc = m_output->GetDesc();
+        const float constants[]{sharpness};
+
+        transition(list, m_output.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        const auto sharpened = g_sharpen.dispatch(list, {{m_output.Get()}}, {m_sharpened.Get()}, constants, (uint32_t)desc.Width, desc.Height);
+        transition(list, m_output.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+
+        if (sharpened) {
+            transition(list, m_sharpened.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            return m_sharpened.Get();
+        }
+    }
+
     transition(list, m_output.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
-    list->CopyResource(frame.output, m_output.Get());
-    transition(list, m_output.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    return m_output.Get();
 }
 } // namespace ptdlss

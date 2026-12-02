@@ -26,6 +26,7 @@ struct UpscaleFrame {
     sl::FrameToken* token{}; // the game frame this belongs to
     sl::Constants constants{};
     sl::DLSSOptions options{};
+    float sharpness{}; // 0 = none, 1 = strongest
 
     // Dev: log the motion vector at the screen centre next to this, the motion the camera matrices predict there
     // (clip space units, previous position minus current).
@@ -42,10 +43,13 @@ private:
     template <typename T> using ComPtr = Microsoft::WRL::ComPtr<T>;
 
     bool ensure_output(ID3D12GraphicsCommandList* list, ID3D12Resource* like);
+    // The image that goes back to the engine: m_output, sharpened when asked for. Left in COPY_SOURCE.
+    ID3D12Resource* finish(ID3D12GraphicsCommandList* list, float sharpness);
 
     // Streamline's DLSS calls are not thread safe; this covers all of them.
     std::mutex m_mutex{};
     ComPtr<ID3D12Resource> m_output{}; // DLSS writes here: it needs a UAV, which the engine's target may not allow
+    ComPtr<ID3D12Resource> m_sharpened{}; // same size and format, created with m_output
     static constexpr uint32_t RETIRE_FRAMES = 60;
     std::vector<std::pair<ComPtr<ID3D12Resource>, uint32_t>> m_retired{}; // replaced outputs and the frames they have left
     sl::DLSSOptions m_options{};

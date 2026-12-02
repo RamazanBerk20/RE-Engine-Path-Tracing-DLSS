@@ -1661,6 +1661,8 @@ if(REF_BUILD_FRAMEWORK AND CMAKE_SIZEOF_VOID_P EQUAL 8) # build-framework
 		"src/mods/bindings/Sdk.hpp"
 		"src/mods/ptdlss/CmdListHook.cpp"
 		"src/mods/ptdlss/CmdListHook.hpp"
+		"src/mods/ptdlss/ComputePass.cpp"
+		"src/mods/ptdlss/ComputePass.hpp"
 		"src/mods/ptdlss/FrameGenInputs.cpp"
 		"src/mods/ptdlss/FrameGenInputs.hpp"
 		"src/mods/ptdlss/NativeStage.cpp"

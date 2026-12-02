@@ -97,6 +97,8 @@ private:
     const ModCombo::Ptr m_sr_preset{ModCombo::create(generate_name("SuperResolutionPreset"),
         {"Auto", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M"}, 0)};
 
+    const ModSlider::Ptr m_sr_sharpness{ModSlider::create(generate_name("SuperResolutionSharpness"), 0.0f, 1.0f, 0.3f)};
+
     const ModCombo::Ptr m_reflex{ModCombo::create(generate_name("Reflex"), {"Off", "On", "On + Boost"}, 1)};
     const ModToggle::Ptr m_fg_enabled{ModToggle::create(generate_name("FrameGeneration"), false)};
     // Index 0 lets the driver choose the multiplier; the rest are 2x to 6x in order.
@@ -117,6 +119,7 @@ private:
         *m_sr_enabled,
         *m_sr_quality,
         *m_sr_preset,
+        *m_sr_sharpness,
         *m_reflex,
         *m_fg_enabled,
         *m_fg_multiplier,
