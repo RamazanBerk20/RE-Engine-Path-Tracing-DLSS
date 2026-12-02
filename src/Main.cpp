@@ -16,6 +16,7 @@ extern "C" {
 };
 
 #include "mods/IntegrityCheckBypass.hpp"
+#include "mods/ptdlss/Streamline.hpp"
 #include "ExceptionHandler.hpp"
 #include "REFramework.hpp"
 
@@ -147,6 +148,8 @@ BOOL APIENTRY DllMain(HANDLE handle, DWORD reason, LPVOID reserved) {
         IntegrityCheckBypass::hook_add_vectored_exception_handler();
         IntegrityCheckBypass::hook_rtl_exit_user_process();
         IntegrityCheckBypass::hook_crt_exit();
+
+        ptdlss::streamline::install_early_hooks();
 
         CreateThread(nullptr, 0, (LPTHREAD_START_ROUTINE)startup_thread, handle, 0, nullptr);
     }

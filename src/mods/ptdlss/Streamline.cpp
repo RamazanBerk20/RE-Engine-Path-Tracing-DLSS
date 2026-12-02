@@ -1,7 +1,16 @@
 #include <filesystem>
+#include <mutex>
 #include <unordered_map>
 
+#include <dxgi1_4.h>
+#include <intrin.h>
 #include <spdlog/spdlog.h>
+
+#include <wrl/client.h>
+
+#include <utility/FunctionHook.hpp>
+#include <utility/Module.hpp>
+#include <utility/PointerHook.hpp>
 
 #include <sl_helpers.h>
 
@@ -38,12 +47,193 @@ void on_log(sl::LogType type, const char* msg) {
 }
 } // namespace
 
+namespace {
+// Frame Generation only works on a swapchain Streamline created, on a command queue it knows about, and
+// Streamline's housekeeping runs from that swapchain's Present. So the game's own device, queue and swapchain
+// creation calls are caught here and passed through Streamline ("manual hooking" in its documentation).
+// The game keeps using the native device for everything else.
+std::unique_ptr<FunctionHook> g_create_device_hook{};
+std::unique_ptr<FunctionHook> g_create_factory_hooks[3]{};
+std::unique_ptr<PointerHook> g_create_command_queue_hook{};
+std::unique_ptr<PointerHook> g_create_swapchain_hook{};
+std::unique_ptr<PointerHook> g_create_swapchain_for_hwnd_hook{};
+std::mutex g_bootstrap_mutex{};
+ID3D12Device* g_game_device{};  // native
+ID3D12Device* g_proxy_device{}; // Streamline's wrapper around it
+// Set while one of the hooks below calls into Streamline, which calls the hooked native functions itself.
+thread_local bool g_inside_streamline{};
+
+bool called_by_game(void* return_address) {
+    return utility::get_module_within((uintptr_t)return_address).value_or(nullptr) == utility::get_executable();
+}
+
+// ID3D12Device::CreateCommandQueue
+HRESULT STDMETHODCALLTYPE create_command_queue_hook(ID3D12Device* device, const D3D12_COMMAND_QUEUE_DESC* desc, REFIID riid, void** queue) {
+    if (device == g_game_device && g_proxy_device != nullptr && !g_inside_streamline) {
+        g_inside_streamline = true;
+        const auto result = g_proxy_device->CreateCommandQueue(desc, riid, queue);
+        g_inside_streamline = false;
+        return result;
+    }
+
+    return g_create_command_queue_hook->get_original<decltype(&create_command_queue_hook)>()(device, desc, riid, queue);
+}
+
+// True when the swapchain is the game's own Direct3D 12 one and has to be created by Streamline.
+bool wants_streamline_swapchain(IUnknown* queue, void* return_address) {
+    if (g_inside_streamline || g_proxy_device == nullptr || queue == nullptr || !called_by_game(return_address)) {
+        return false;
+    }
+
+    Microsoft::WRL::ComPtr<ID3D12CommandQueue> d3d12_queue{};
+    return SUCCEEDED(queue->QueryInterface(IID_PPV_ARGS(&d3d12_queue)));
+}
+
+// Streamline's wrapper around the factory the game is calling. The wrapper holds the factory's reference.
+template <typename T> T* upgrade_factory(T* factory) {
+    void* proxy = factory;
+    factory->AddRef();
+
+    if (const auto result = slUpgradeInterface(&proxy); result != sl::Result::eOk) {
+        spdlog::error("[Streamline] slUpgradeInterface on the DXGI factory failed: {}", sl::getResultAsStr(result));
+        factory->Release();
+        return nullptr;
+    }
+
+    return (T*)proxy;
+}
+
+// IDXGIFactory::CreateSwapChain
+HRESULT STDMETHODCALLTYPE create_swapchain_hook(IDXGIFactory* factory, IUnknown* queue, DXGI_SWAP_CHAIN_DESC* desc, IDXGISwapChain** swapchain) {
+    if (wants_streamline_swapchain(queue, _ReturnAddress())) {
+        if (const auto proxy = upgrade_factory(factory); proxy != nullptr) {
+            g_inside_streamline = true;
+            const auto result = proxy->CreateSwapChain(queue, desc, swapchain);
+            g_inside_streamline = false;
+            proxy->Release();
+            spdlog::info("[Streamline] Created the game's swapchain (CreateSwapChain): {:x}", (uint32_t)result);
+            return result;
+        }
+    }
+
+    return g_create_swapchain_hook->get_original<decltype(&create_swapchain_hook)>()(factory, queue, desc, swapchain);
+}
+
+// IDXGIFactory2::CreateSwapChainForHwnd
+HRESULT STDMETHODCALLTYPE create_swapchain_for_hwnd_hook(IDXGIFactory2* factory, IUnknown* queue, HWND hwnd, const DXGI_SWAP_CHAIN_DESC1* desc,
+                                                         const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* fullscreen_desc, IDXGIOutput* output, IDXGISwapChain1** swapchain) {
+    if (wants_streamline_swapchain(queue, _ReturnAddress())) {
+        if (const auto proxy = upgrade_factory(factory); proxy != nullptr) {
+            g_inside_streamline = true;
+            const auto result = proxy->CreateSwapChainForHwnd(queue, hwnd, desc, fullscreen_desc, output, swapchain);
+            g_inside_streamline = false;
+            proxy->Release();
+            spdlog::info("[Streamline] Created the game's swapchain (CreateSwapChainForHwnd): {:x}", (uint32_t)result);
+            return result;
+        }
+    }
+
+    return g_create_swapchain_for_hwnd_hook->get_original<decltype(&create_swapchain_for_hwnd_hook)>()(factory, queue, hwnd, desc, fullscreen_desc, output, swapchain);
+}
+
+// D3D12CreateDevice
+HRESULT WINAPI create_device_hook(IUnknown* adapter, D3D_FEATURE_LEVEL level, REFIID riid, void** device) {
+    const auto result = g_create_device_hook->get_original<decltype(create_device_hook)>()(adapter, level, riid, device);
+
+    // A null device pointer is a capability probe.
+    if (FAILED(result) || device == nullptr || *device == nullptr || !called_by_game(_ReturnAddress())) {
+        return result;
+    }
+
+    std::scoped_lock _{g_bootstrap_mutex};
+
+    if (g_game_device != nullptr) {
+        return result;
+    }
+
+    Microsoft::WRL::ComPtr<ID3D12Device> native{};
+
+    if (FAILED(((IUnknown*)*device)->QueryInterface(IID_PPV_ARGS(&native))) || !init() || !attach(native.Get())) {
+        return result;
+    }
+
+    void* proxy = native.Get();
+    native->AddRef(); // held by the wrapper
+
+    if (const auto upgraded = slUpgradeInterface(&proxy); upgraded != sl::Result::eOk) {
+        spdlog::error("[Streamline] slUpgradeInterface on the device failed: {}", sl::getResultAsStr(upgraded));
+        native->Release();
+        return result;
+    }
+
+    g_game_device = native.Get();
+    g_proxy_device = (ID3D12Device*)proxy;
+
+    const auto device_vtable = *(void***)native.Get();
+    g_create_command_queue_hook = std::make_unique<PointerHook>(&device_vtable[8], (void*)&create_command_queue_hook);
+
+    spdlog::info("[Streamline] Attached to the game's device {:x}", (uintptr_t)g_game_device);
+    return result;
+}
+
+void hook_create_device() {
+    static std::once_flag once{};
+    std::call_once(once, [] {
+        // The game loads d3d12.dll itself, later than this.
+        if (const auto d3d12 = LoadLibraryA("d3d12.dll"); d3d12 != nullptr) {
+            g_create_device_hook = std::make_unique<FunctionHook>((uintptr_t)GetProcAddress(d3d12, "D3D12CreateDevice"), &create_device_hook);
+            g_create_device_hook->create();
+        }
+    });
+}
+
+template <size_t N, typename... Args> HRESULT WINAPI create_factory_hook(Args... args) {
+    // Factories are created before devices, outside of DllMain: the place to get ready for the device.
+    hook_create_device();
+
+    const auto result = g_create_factory_hooks[N]->template get_original<HRESULT WINAPI(Args...)>()(args...);
+    const auto factory = std::get<sizeof...(Args) - 1>(std::tie(args...));
+
+    if (SUCCEEDED(result) && factory != nullptr && *factory != nullptr) {
+        static std::once_flag once{};
+        std::call_once(once, [&] {
+            // Every factory shares this vtable.
+            const auto vtable = *(void***)*factory;
+            g_create_swapchain_hook = std::make_unique<PointerHook>(&vtable[10], (void*)&create_swapchain_hook);
+            g_create_swapchain_for_hwnd_hook = std::make_unique<PointerHook>(&vtable[15], (void*)&create_swapchain_for_hwnd_hook);
+        });
+    }
+
+    return result;
+}
+} // namespace
+
+void install_early_hooks() {
+    const auto dxgi = GetModuleHandleA("dxgi.dll");
+
+    if (dxgi == nullptr) {
+        return;
+    }
+
+    const auto hook = [&](size_t n, const char* name, auto fn) {
+        if (const auto target = GetProcAddress(dxgi, name); target != nullptr) {
+            g_create_factory_hooks[n] = std::make_unique<FunctionHook>((uintptr_t)target, fn);
+            g_create_factory_hooks[n]->create();
+        }
+    };
+
+    hook(0, "CreateDXGIFactory", &create_factory_hook<0, REFIID, void**>);
+    hook(1, "CreateDXGIFactory1", &create_factory_hook<1, REFIID, void**>);
+    hook(2, "CreateDXGIFactory2", &create_factory_hook<2, UINT, REFIID, void**>);
+}
+
 bool init() {
     if (g_initialized) {
         return true;
     }
 
-    const auto dir = REFramework::get_persistent_dir("reframework") / "streamline";
+    // Next to the game, not in REFramework's data folder (which moves to AppData when the game folder is read-only).
+    const auto dir = std::filesystem::path{*utility::get_module_path(utility::get_executable())}.parent_path() / "reframework" / "streamline";
 
     // sl.interposer.dll is delay-loaded: loading it by full path first is what makes the sl* imports resolve.
     if (LoadLibraryW((dir / "sl.interposer.dll").c_str()) == nullptr) {
