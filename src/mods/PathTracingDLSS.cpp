@@ -417,7 +417,9 @@ void PathTracingDLSS::update_upscaling() {
     }
 
     static constexpr float SCALES[]{1.0f, 1.0f, 2.0f / 3.0f, 0.58f, 0.5f, 1.0f / 3.0f};
-    const auto active = m_sr_enabled->value() && ptdlss::streamline::is_supported(sl::kFeatureDLSS);
+    // Ray Reconstruction upscales as well, so either one makes the engine render at the lower resolution.
+    const auto active = (m_sr_enabled->value() && ptdlss::streamline::is_supported(sl::kFeatureDLSS)) ||
+                        (m_rr_enabled->value() && ptdlss::streamline::is_supported(sl::kFeatureDLSS_RR));
 
     m_render_scale = SCALES[(int32_t)resolve_quality()];
     m_stage->update(active, m_render_scale);
@@ -545,6 +547,34 @@ void PathTracingDLSS::on_stage_evaluate(sdk::renderer::RenderContext* context, s
 
     frame.constants = *constants;
 
+    // Ray Reconstruction also wants to know what the surfaces are made of: the second and third G-buffer textures.
+    sdk::renderer::Texture* gbuffer[2]{};
+    sdk::renderer::Texture* gbuffer_placeholders[2]{};
+
+    if (m_rr_enabled->value() && ptdlss::streamline::is_supported(sl::kFeatureDLSS_RR)) {
+        const auto state = scene->get_target_state("GBufferTarget");
+        auto usable = state != nullptr && state->get_rtv_count() >= 3;
+
+        for (size_t i = 0; usable && i < 2; ++i) {
+            const auto view = state->get_rtv((int32_t)i + 1);
+            gbuffer[i] = view != nullptr ? view->get_texture_d3d12().get() : nullptr;
+            gbuffer_placeholders[i] = gbuffer[i] != nullptr ? get_placeholder(8 + i, gbuffer[i]) : nullptr;
+            usable = native(gbuffer[i]) != nullptr && native(gbuffer_placeholders[i]) != nullptr && gbuffer[i]->get_desc()->width >= inputs.width &&
+                     gbuffer[i]->get_desc()->height >= inputs.height;
+        }
+
+        if (usable) {
+            frame.ray_reconstruction = true;
+            frame.gbuffer_base_color = native(gbuffer[0]);
+            frame.gbuffer_normal = native(gbuffer[1]);
+            memcpy(frame.camera_right, &constants->cameraRight, sizeof(frame.camera_right));
+            memcpy(frame.camera_up, &constants->cameraUp, sizeof(frame.camera_up));
+            memcpy(frame.camera_forward, &constants->cameraFwd, sizeof(frame.camera_forward));
+            frame.guide_view = (int32_t)m_dev_guide_view->value();
+            frame.guide_gain = m_dev_guide_gain->value();
+        }
+    }
+
 #ifdef DEVELOPER
     if (m_dev_log_motion->value()) {
         // Where the point at the screen centre was last frame, far away so only camera rotation counts.
@@ -571,6 +601,11 @@ void PathTracingDLSS::on_stage_evaluate(sdk::renderer::RenderContext* context, s
             context->copy_texture(placeholders[i], textures[i]);
             ptdlss::CmdListHook::push({m_frame_index, native(placeholders[i]), resources[i]});
         }
+    }
+
+    for (size_t i = 0; frame.ray_reconstruction && i < 2; ++i) {
+        context->copy_texture(gbuffer_placeholders[i], gbuffer[i]);
+        ptdlss::CmdListHook::push({m_frame_index, native(gbuffer_placeholders[i]), native(gbuffer[i])});
     }
 
     context->copy_texture(inputs.output, placeholders[4]);

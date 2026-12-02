@@ -4,11 +4,19 @@
 
 #include "ComputePass.hpp"
 #include "Upscaler.hpp"
+#include "shaders/guides.inc"
 #include "shaders/sharpen.inc"
+#include "shaders/show.inc"
 
 namespace ptdlss {
 namespace {
 ComputePass g_sharpen{g_sharpen_shader};
+ComputePass g_guides{g_guides_shader};
+#ifdef DEVELOPER
+ComputePass g_show{g_show_shader};
+#endif
+
+constexpr auto SHADER_RESOURCE = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 
 void transition(ID3D12GraphicsCommandList* list, ID3D12Resource* resource, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after) {
     D3D12_RESOURCE_BARRIER barrier{};
@@ -67,6 +75,94 @@ bool Upscaler::ensure_output(ID3D12GraphicsCommandList* list, ID3D12Resource* li
     m_output->SetName(L"PathTracingDLSS upscaled output");
     spdlog::info("[Upscaler] Created {}x{} output texture, format {}", desc.Width, desc.Height, (uint32_t)desc.Format);
     return true;
+}
+
+bool Upscaler::ensure_guides(ID3D12GraphicsCommandList* list, uint32_t width, uint32_t height) {
+    if (m_diffuse_albedo != nullptr) {
+        const auto current = m_diffuse_albedo->GetDesc();
+
+        if (current.Width == width && current.Height == height) {
+            return true;
+        }
+    }
+
+    ComPtr<ID3D12Device> device{};
+    list->GetDevice(IID_PPV_ARGS(&device));
+
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+
+    D3D12_RESOURCE_DESC desc{};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    desc.Width = width;
+    desc.Height = height;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 1;
+    desc.SampleDesc.Count = 1;
+    desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+
+    const std::pair<ComPtr<ID3D12Resource>*, DXGI_FORMAT> guides[]{
+        {&m_diffuse_albedo, DXGI_FORMAT_R8G8B8A8_UNORM},
+        {&m_specular_albedo, DXGI_FORMAT_R8G8B8A8_UNORM},
+        {&m_normal_roughness, DXGI_FORMAT_R16G16B16A16_FLOAT},
+    };
+
+    for (const auto& [guide, format] : guides) {
+        // Same reason as for the output: earlier frames may still be using the old one.
+        if (*guide != nullptr) {
+            m_retired.emplace_back(std::move(*guide), RETIRE_FRAMES);
+        }
+
+        desc.Format = format;
+
+        if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(guide->ReleaseAndGetAddressOf())))) {
+            spdlog::error("[Upscaler] Failed to create a {}x{} guide texture", width, height);
+            m_diffuse_albedo.Reset();
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// Leaves the guides readable (SHADER_RESOURCE); the caller puts them back.
+bool Upscaler::make_guides(ID3D12GraphicsCommandList* list, const UpscaleFrame& frame) {
+    if (!ensure_guides(list, frame.render_width, frame.render_height)) {
+        return false;
+    }
+
+    const float constants[]{
+        frame.camera_right[0], frame.camera_right[1], frame.camera_right[2], 0.0f,
+        frame.camera_up[0], frame.camera_up[1], frame.camera_up[2], 0.0f,
+        frame.camera_forward[0], frame.camera_forward[1], frame.camera_forward[2], 0.0f,
+    };
+
+    transition(list, frame.gbuffer_base_color, D3D12_RESOURCE_STATE_COPY_SOURCE, SHADER_RESOURCE);
+    transition(list, frame.gbuffer_normal, D3D12_RESOURCE_STATE_COPY_SOURCE, SHADER_RESOURCE);
+    const auto made = g_guides.dispatch(list, {{frame.gbuffer_base_color}, {frame.gbuffer_normal}},
+        {m_diffuse_albedo.Get(), m_specular_albedo.Get(), m_normal_roughness.Get()}, constants, frame.render_width, frame.render_height);
+
+    for (const auto guide : {m_diffuse_albedo.Get(), m_specular_albedo.Get(), m_normal_roughness.Get()}) {
+        transition(list, guide, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, SHADER_RESOURCE);
+    }
+
+#ifdef DEVELOPER
+    if (made && frame.guide_view != 0) {
+        const float show[]{(float)frame.guide_view, (float)frame.render_width / (float)frame.options.outputWidth,
+            (float)frame.render_height / (float)frame.options.outputHeight, frame.guide_gain,
+            frame.camera_forward[0], frame.camera_forward[1], frame.camera_forward[2], 0.0f,
+            frame.camera_right[0], frame.camera_right[1], frame.camera_right[2], 0.0f};
+
+        transition(list, frame.motion, D3D12_RESOURCE_STATE_COPY_SOURCE, SHADER_RESOURCE);
+        g_show.dispatch(list, {{frame.gbuffer_base_color}, {frame.gbuffer_normal}, {frame.motion}, {m_diffuse_albedo.Get()}, {m_specular_albedo.Get()}, {m_normal_roughness.Get()}},
+            {m_output.Get()}, show, frame.options.outputWidth, frame.options.outputHeight);
+        transition(list, frame.motion, SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    }
+#endif
+
+    transition(list, frame.gbuffer_base_color, SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    transition(list, frame.gbuffer_normal, SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    return made;
 }
 
 // Dev tool: copies one motion vector texel per frame into a readback buffer and logs the one copied three
@@ -203,11 +299,64 @@ void Upscaler::evaluate(ID3D12GraphicsCommandList* list, const UpscaleFrame& fra
         {&exposure, sl::kBufferTypeExposure, sl::ResourceLifecycle::eValidUntilEvaluate, nullptr},
     };
 
-    const sl::BaseStructure* inputs[]{&streamline::VIEWPORT, &tags[0], &tags[1], &tags[2], &tags[3], &tags[4]};
-    const auto num_inputs = (uint32_t)std::size(inputs) - (frame.exposure == nullptr ? 1 : 0);
+    std::vector<const sl::BaseStructure*> inputs{&streamline::VIEWPORT, &tags[0], &tags[1], &tags[2], &tags[3]};
 
-    if (const auto result = slEvaluateFeature(sl::kFeatureDLSS, *token, inputs, num_inputs, (sl::CommandBuffer*)list); result != sl::Result::eOk) {
-        return fail("slEvaluateFeature", result);
+    if (frame.exposure != nullptr) {
+        inputs.push_back(&tags[4]);
+    }
+
+    const auto ray_reconstruction = frame.ray_reconstruction && frame.gbuffer_base_color != nullptr && frame.gbuffer_normal != nullptr && make_guides(list, frame);
+
+    sl::Resource diffuse_albedo{sl::ResourceType::eTex2d, m_diffuse_albedo.Get(), nullptr, nullptr, (uint32_t)SHADER_RESOURCE};
+    sl::Resource specular_albedo{sl::ResourceType::eTex2d, m_specular_albedo.Get(), nullptr, nullptr, (uint32_t)SHADER_RESOURCE};
+    sl::Resource normal_roughness{sl::ResourceType::eTex2d, m_normal_roughness.Get(), nullptr, nullptr, (uint32_t)SHADER_RESOURCE};
+
+    const sl::ResourceTag guide_tags[]{
+        {&diffuse_albedo, sl::kBufferTypeAlbedo, sl::ResourceLifecycle::eValidUntilEvaluate, &render_extent},
+        {&specular_albedo, sl::kBufferTypeSpecularAlbedo, sl::ResourceLifecycle::eValidUntilEvaluate, &render_extent},
+        {&normal_roughness, sl::kBufferTypeNormalRoughness, sl::ResourceLifecycle::eValidUntilEvaluate, &render_extent},
+        // shortcut: reflections are told to move like the surface they are seen on, which is what the engine
+        // can provide. Give Ray Reconstruction real reflection motion or hit distances if it ever exposes them.
+        {&motion, sl::kBufferTypeSpecularMotionVectors, sl::ResourceLifecycle::eValidUntilEvaluate, &render_extent},
+    };
+
+    auto evaluated = sl::Result::eOk;
+
+    if (ray_reconstruction) {
+        sl::DLSSDOptions options{};
+        options.mode = frame.options.mode;
+        options.outputWidth = frame.options.outputWidth;
+        options.outputHeight = frame.options.outputHeight;
+        options.colorBuffersHDR = sl::Boolean::eTrue;
+        options.normalRoughnessMode = sl::DLSSDNormalRoughnessMode::ePacked;
+
+        if (!m_rr_options_set || m_rr_options.mode != options.mode || m_rr_options.outputWidth != options.outputWidth || m_rr_options.outputHeight != options.outputHeight) {
+            if (const auto result = slDLSSDSetOptions(streamline::VIEWPORT, options); result != sl::Result::eOk) {
+                return fail("slDLSSDSetOptions", result);
+            }
+
+            m_rr_options = options;
+            m_rr_options_set = true;
+            spdlog::info("[Upscaler] Ray Reconstruction mode {} {}x{} -> {}x{}", (uint32_t)options.mode, frame.render_width, frame.render_height, options.outputWidth, options.outputHeight);
+        }
+
+        for (const auto& tag : guide_tags) {
+            inputs.push_back(&tag);
+        }
+
+        if (frame.guide_view == 0) {
+            evaluated = slEvaluateFeature(sl::kFeatureDLSS_RR, *token, inputs.data(), (uint32_t)inputs.size(), (sl::CommandBuffer*)list);
+        }
+
+        for (const auto guide : {m_diffuse_albedo.Get(), m_specular_albedo.Get(), m_normal_roughness.Get()}) {
+            transition(list, guide, SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        }
+    } else {
+        evaluated = slEvaluateFeature(sl::kFeatureDLSS, *token, inputs.data(), (uint32_t)inputs.size(), (sl::CommandBuffer*)list);
+    }
+
+    if (evaluated != sl::Result::eOk) {
+        return fail("slEvaluateFeature", evaluated);
     }
 
     const auto result = finish(list, frame.sharpness);

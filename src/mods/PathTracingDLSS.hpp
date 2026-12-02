@@ -76,7 +76,7 @@ private:
         sdk::renderer::Texture* texture{};
         uint32_t format{};
     };
-    std::array<Placeholder, 8> m_placeholders{};
+    std::array<Placeholder, 10> m_placeholders{};
     ptdlss::FrameGenInputs m_frame_gen_inputs{};
     bool m_frame_generation_active{};
     std::chrono::steady_clock::time_point m_last_frame_time{};
@@ -99,6 +99,8 @@ private:
 
     const ModSlider::Ptr m_sr_sharpness{ModSlider::create(generate_name("SuperResolutionSharpness"), 0.0f, 1.0f, 0.3f)};
 
+    const ModToggle::Ptr m_rr_enabled{ModToggle::create(generate_name("RayReconstruction"), false)};
+
     const ModCombo::Ptr m_reflex{ModCombo::create(generate_name("Reflex"), {"Off", "On", "On + Boost"}, 1)};
     const ModToggle::Ptr m_fg_enabled{ModToggle::create(generate_name("FrameGeneration"), false)};
     // Index 0 lets the driver choose the multiplier; the rest are 2x to 6x in order.
@@ -110,6 +112,8 @@ private:
     const ModSlider::Ptr m_dev_motion_scale_x{ModSlider::create(generate_name("DevMotionScaleX"), -4.0f, 4.0f, 1.0f)};
     const ModSlider::Ptr m_dev_motion_scale_y{ModSlider::create(generate_name("DevMotionScaleY"), -4.0f, 4.0f, 1.0f)};
     const ModSlider::Ptr m_dev_jitter_scale_x{ModSlider::create(generate_name("DevJitterScaleX"), -4.0f, 4.0f, 1.0f)};
+    const ModSlider::Ptr m_dev_guide_view{ModSlider::create(generate_name("DevGuideView"), 0.0f, 16.0f, 0.0f)};
+    const ModSlider::Ptr m_dev_guide_gain{ModSlider::create(generate_name("DevGuideGain"), 0.0f, 16.0f, 1.0f)};
     const ModSlider::Ptr m_dev_jitter_scale_y{ModSlider::create(generate_name("DevJitterScaleY"), -4.0f, 4.0f, 1.0f)};
 
     ValueList m_options{
@@ -120,6 +124,7 @@ private:
         *m_sr_quality,
         *m_sr_preset,
         *m_sr_sharpness,
+        *m_rr_enabled,
         *m_reflex,
         *m_fg_enabled,
         *m_fg_multiplier,
@@ -132,5 +137,7 @@ private:
         *m_dev_motion_scale_y,
         *m_dev_jitter_scale_x,
         *m_dev_jitter_scale_y,
+        *m_dev_guide_view,
+        *m_dev_guide_gain,
     };
 };
