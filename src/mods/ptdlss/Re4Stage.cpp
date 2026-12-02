@@ -18,7 +18,7 @@
 namespace ptdlss {
 namespace {
 // Offsets into via::render::layer::Scene of this engine build (RE4 only).
-constexpr size_t COLOR_VIEWS = 0x228;   // SRV*[2], ping-pong
+constexpr size_t COLOR_VIEWS = 0x228;   // SRV*[2], render size, the scene is in one of them
 constexpr size_t OUTPUT_VIEWS = 0x2D0;  // UAV*[2], display size
 constexpr size_t MOTION_VIEW = 0x3A0;
 constexpr size_t DEPTH_VIEW = 0x518;
@@ -78,6 +78,13 @@ uint64_t execute_hook(void* upscaler, sdk::renderer::layer::Scene* scene, sdk::r
         return original(upscaler, scene, context, index);
     }
 
+    // Before its passes the original switches the engine's scene constants to the display size, which
+    // everything after the upscale depends on. With its own readiness check failing it does only that.
+    auto& upscale_state = *(int32_t*)at(UPSCALE_STATE);
+    upscale_state = 0;
+    original(upscaler, scene, context, index);
+    upscale_state = UPSCALE_READY;
+
     g_on_evaluate(context, scene, inputs);
     upscaler_reset = false;
     *index ^= 1;
@@ -100,35 +107,34 @@ public:
             return;
         }
 
-        const auto context = sdk::get_thread_context();
-        const auto self = sdk::get_native_singleton<void>("via.render.UpscalingInterface");
+        const auto context = sdk::get_thread_context(); // the methods are static
 
         g_enabled = enabled;
 
         if (enabled) {
             // The engine's FSR 2 quality levels: 0 is display size, then 0.667, 0.588, 0.5 and 0.333.
             const auto quality = scale > 0.9f ? 0u : scale > 0.62f ? 1u : scale > 0.54f ? 2u : scale > 0.4f ? 3u : 4u;
-            const Settings current{get_algorithm->call<uint32_t>(context, self), get_quality->call<uint32_t>(context, self), get_enabled->call<bool>(context, self)};
+            const Settings current{get_algorithm->call<uint32_t>(context), get_quality->call<uint32_t>(context), get_enabled->call<bool>(context)};
 
             if (!m_game_settings) {
                 m_game_settings = current;
             }
 
             if (current.algorithm != (uint32_t)Algorithm::FSR2) {
-                set_algorithm->call<void*>(context, self, (uint32_t)Algorithm::FSR2);
+                set_algorithm->call<void*>(context, (uint32_t)Algorithm::FSR2);
             }
 
             if (current.quality != quality) {
-                set_quality->call<void*>(context, self, quality);
+                set_quality->call<void*>(context, quality);
             }
 
             if (!current.enabled) {
-                set_enabled->call<void*>(context, self, true);
+                set_enabled->call<void*>(context, true);
             }
         } else if (m_game_settings) {
-            set_algorithm->call<void*>(context, self, m_game_settings->algorithm);
-            set_quality->call<void*>(context, self, m_game_settings->quality);
-            set_enabled->call<void*>(context, self, m_game_settings->enabled);
+            set_algorithm->call<void*>(context, m_game_settings->algorithm);
+            set_quality->call<void*>(context, m_game_settings->quality);
+            set_enabled->call<void*>(context, m_game_settings->enabled);
             m_game_settings.reset();
         }
     }

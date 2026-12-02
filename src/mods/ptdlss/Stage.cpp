@@ -47,25 +47,19 @@ sdk::renderer::Texture* texture_of_view(void* view, sdk::renderer::Texture* know
         return nullptr;
     }
 
-    // Where a view keeps its texture differs per engine build; every texture shares one vtable though.
-    static std::optional<size_t> texture_offset{};
+    // Where a view keeps its texture differs per engine build and per kind of view; every texture shares one
+    // vtable though, so the first pointer to an object with it is the one.
     const auto vtable = *(void**)known;
-    const auto is_texture = [&](size_t offset) {
-        const auto candidate = *(void***)((uintptr_t)view + offset);
-        return candidate != nullptr && !IsBadReadPtr(candidate, sizeof(void*)) && *candidate == vtable;
-    };
 
-    if (!texture_offset) {
-        for (size_t offset = 0x10; offset < 0x100; offset += sizeof(void*)) {
-            if (is_texture(offset)) {
-                spdlog::info("[Stage] Views keep their texture at +{:x}", offset);
-                texture_offset = offset;
-                break;
-            }
+    for (size_t offset = 0x10; offset < 0x100; offset += sizeof(void*)) {
+        const auto candidate = *(void***)((uintptr_t)view + offset);
+
+        if (candidate != nullptr && !IsBadReadPtr(candidate, sizeof(void*)) && *candidate == vtable) {
+            return (sdk::renderer::Texture*)candidate;
         }
     }
 
-    return texture_offset && is_texture(*texture_offset) ? *(sdk::renderer::Texture**)((uintptr_t)view + *texture_offset) : nullptr;
+    return nullptr;
 }
 
 ::REManagedObject* get_render_config() {
