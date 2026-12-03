@@ -130,12 +130,10 @@ private:
     const ModToggle::Ptr m_dev_skip_evaluate{ModToggle::create(generate_name("DevSkipEvaluate"), false)};
     const ModToggle::Ptr m_dev_open_menu{ModToggle::create(generate_name("DevOpenMenu"), false)};
     const ModToggle::Ptr m_dev_log_gui{ModToggle::create(generate_name("DevLogGui"), false)};
-    const ModToggle::Ptr m_dev_no_exposure{ModToggle::create(generate_name("DevNoExposure"), false)};
     const ModToggle::Ptr m_dev_log_motion{ModToggle::create(generate_name("DevLogMotion"), false)};
     const ModSlider::Ptr m_dev_motion_scale_x{ModSlider::create(generate_name("DevMotionScaleX"), -4.0f, 4.0f, 1.0f)};
     const ModSlider::Ptr m_dev_motion_scale_y{ModSlider::create(generate_name("DevMotionScaleY"), -4.0f, 4.0f, 1.0f)};
     const ModSlider::Ptr m_dev_jitter_scale_x{ModSlider::create(generate_name("DevJitterScaleX"), -4.0f, 4.0f, 1.0f)};
-    const ModSlider::Ptr m_dev_exposure_mode{ModSlider::create(generate_name("DevExposureMode"), 0.0f, 2.0f, 0.0f)};
     const ModSlider::Ptr m_dev_guide_view{ModSlider::create(generate_name("DevGuideView"), 0.0f, 16.0f, 0.0f)};
     const ModSlider::Ptr m_dev_guide_gain{ModSlider::create(generate_name("DevGuideGain"), 0.0f, 16.0f, 1.0f)};
     const ModSlider::Ptr m_dev_jitter_scale_y{ModSlider::create(generate_name("DevJitterScaleY"), -4.0f, 4.0f, 1.0f)};
@@ -166,13 +164,11 @@ private:
         *m_dev_skip_evaluate,
         *m_dev_open_menu,
         *m_dev_log_gui,
-        *m_dev_no_exposure,
         *m_dev_log_motion,
         *m_dev_motion_scale_x,
         *m_dev_motion_scale_y,
         *m_dev_jitter_scale_x,
         *m_dev_jitter_scale_y,
-        *m_dev_exposure_mode,
         *m_dev_guide_view,
         *m_dev_guide_gain,
     };

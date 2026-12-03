@@ -693,7 +693,7 @@ void PathTracingDLSS::on_stage_evaluate(sdk::renderer::RenderContext* context, s
     frame.color = resources[0];
     frame.depth = resources[1];
     frame.motion = resources[2];
-    frame.exposure = m_dev_no_exposure->value() ? nullptr : resources[3];
+    frame.exposure = resources[3];
     frame.output = resources[4];
     frame.render_width = inputs.width;
     frame.render_height = inputs.height;
@@ -711,7 +711,6 @@ void PathTracingDLSS::on_stage_evaluate(sdk::renderer::RenderContext* context, s
     }
 
     frame.sharpness = m_sr_sharpness->value();
-    frame.exposure_mode = in_place ? 0 : (int32_t)m_dev_exposure_mode->value();
 
     auto& options = frame.options;
     options.mode = mode;

@@ -359,31 +359,18 @@ void Upscaler::evaluate(ID3D12GraphicsCommandList* list, const UpscaleFrame& fra
         return fail("slEvaluateFeature", evaluated);
     }
 
-    const auto result = finish(list, frame);
+    const auto result = finish(list, frame.sharpness);
     list->CopyResource(frame.output, result);
     transition(list, result, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 }
 
-ID3D12Resource* Upscaler::finish(ID3D12GraphicsCommandList* list, const UpscaleFrame& frame) {
-    const auto exposure_mode = frame.exposure != nullptr ? frame.exposure_mode : 0;
-
-    if (frame.sharpness > 0.0f || exposure_mode != 0) {
+ID3D12Resource* Upscaler::finish(ID3D12GraphicsCommandList* list, float sharpness) {
+    if (sharpness > 0.0f) {
         const auto desc = m_output->GetDesc();
-        const float constants[]{frame.sharpness, (float)exposure_mode};
-        const auto exposure = exposure_mode != 0 ? frame.exposure : m_output.Get();
+        const float constants[]{sharpness};
 
         transition(list, m_output.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, SHADER_RESOURCE);
-
-        if (exposure_mode != 0) {
-            transition(list, exposure, D3D12_RESOURCE_STATE_COPY_SOURCE, SHADER_RESOURCE);
-        }
-
-        const auto sharpened = g_sharpen.dispatch(list, {{m_output.Get()}, {exposure}}, {m_sharpened.Get()}, constants, (uint32_t)desc.Width, desc.Height);
-
-        if (exposure_mode != 0) {
-            transition(list, exposure, SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
-        }
-
+        const auto sharpened = g_sharpen.dispatch(list, {{m_output.Get()}}, {m_sharpened.Get()}, constants, (uint32_t)desc.Width, desc.Height);
         transition(list, m_output.Get(), SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
         if (sharpened) {

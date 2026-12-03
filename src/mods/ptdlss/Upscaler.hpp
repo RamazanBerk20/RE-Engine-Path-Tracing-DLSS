@@ -29,7 +29,6 @@ struct UpscaleFrame {
     sl::Constants constants{};
     sl::DLSSOptions options{};
     float sharpness{}; // 0 = none, 1 = strongest
-    int32_t exposure_mode{}; // dev: see shaders/sharpen.hlsl
 
     // Ray Reconstruction instead of Super Resolution: it upscales too, and removes ray tracing noise with the
     // help of what the surfaces are made of. For that it needs the engine's G-buffer (in COPY_SOURCE).
@@ -60,7 +59,7 @@ private:
 
     bool ensure_output(ID3D12GraphicsCommandList* list, ID3D12Resource* like);
     // The image that goes back to the engine: m_output, sharpened when asked for. Left in COPY_SOURCE.
-    ID3D12Resource* finish(ID3D12GraphicsCommandList* list, const UpscaleFrame& frame);
+    ID3D12Resource* finish(ID3D12GraphicsCommandList* list, float sharpness);
 
     // Streamline's DLSS calls are not thread safe; this covers all of them.
     std::mutex m_mutex{};
