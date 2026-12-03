@@ -30,6 +30,11 @@ struct UpscaleFrame {
     sl::DLSSOptions options{};
     float sharpness{}; // 0 = none, 1 = strongest
 
+    // The mod's own depth of field (see shaders/dof.hlsl), for stages where the engine's cannot follow the upscale.
+    float dof_radius{};              // blur radius in output pixels of what is infinitely far away; 0 = none
+    float dof_focus{};               // metres
+    float dof_inverse_distance[2]{}; // 1 / distance in metres = |[0] * depth + [1]|
+
     // Ray Reconstruction instead of Super Resolution: it upscales too, and removes ray tracing noise with the
     // help of what the surfaces are made of. For that it needs the engine's G-buffer (in COPY_SOURCE).
     bool ray_reconstruction{};
@@ -58,13 +63,14 @@ private:
     template <typename T> using ComPtr = Microsoft::WRL::ComPtr<T>;
 
     bool ensure_output(ID3D12GraphicsCommandList* list, ID3D12Resource* like);
-    // The image that goes back to the engine: m_output, sharpened when asked for. Left in COPY_SOURCE.
-    ID3D12Resource* finish(ID3D12GraphicsCommandList* list, float sharpness);
+    // The image that goes back to the engine: DLSS's, sharpened and with depth of field when asked for. Left in
+    // COPY_SOURCE.
+    ID3D12Resource* finish(ID3D12GraphicsCommandList* list, const UpscaleFrame& frame);
 
     // Streamline's DLSS calls are not thread safe; this covers all of them.
     std::mutex m_mutex{};
     ComPtr<ID3D12Resource> m_output{}; // DLSS writes here: it needs a UAV, which the engine's target may not allow
-    ComPtr<ID3D12Resource> m_sharpened{}; // same size and format, created with m_output
+    ComPtr<ID3D12Resource> m_sharpened{}; // same size and format, created with m_output: where the passes after DLSS write
 
     // Material guides for Ray Reconstruction at render size, in UNORDERED_ACCESS between uses.
     bool ensure_guides(ID3D12GraphicsCommandList* list, uint32_t width, uint32_t height);

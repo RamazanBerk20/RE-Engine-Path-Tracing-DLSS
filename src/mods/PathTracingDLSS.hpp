@@ -38,6 +38,8 @@ private:
     // makes the engine render at the resolution the chosen quality needs.
     void update_upscaling();
     Quality resolve_quality() const;
+    // Ray Reconstruction runs: chosen by the user, or forced by Path Tracing.
+    bool ray_reconstruction() const;
     // Reflex and Frame Generation settings, once per frame on the main thread.
     void update_latency();
     void update_game_settings();
@@ -72,6 +74,10 @@ private:
     std::optional<Matrix4x4f> m_previous_view{};
     std::atomic<float> m_near{0.1f};
     std::atomic<float> m_far{1000.0f};
+    // The lens for the mod's own depth of field; an f-number of 0 while there is none.
+    std::atomic<float> m_lens_focus{};
+    std::atomic<float> m_lens_f_number{};
+    std::atomic<float> m_lens_sensor{};
 
     ptdlss::Upscaler m_upscaler{};
     ptdlss::PathTracing m_path_tracing{};
@@ -119,6 +125,16 @@ private:
         ModCombo::create(generate_name("LensDistortion"), EFFECT_CHOICES, 0),
         ModCombo::create(generate_name("ChromaticAberration"), EFFECT_CHOICES, 0),
     };
+    // 1 is as strong as the game has the effect.
+    const std::array<ModSlider::Ptr, (size_t)ptdlss::GameSettings::Effect::Count> m_strengths{
+        ModSlider::create(generate_name("MotionBlurStrength"), 0.0f, 2.0f, 1.0f),
+        ModSlider::create(generate_name("DepthOfFieldStrength"), 0.0f, 2.0f, 1.0f),
+        ModSlider::create(generate_name("BloomStrength"), 0.0f, 2.0f, 1.0f),
+        ModSlider::create(generate_name("LensFlareStrength"), 0.0f, 2.0f, 1.0f),
+        ModSlider::create(generate_name("FilmGrainStrength"), 0.0f, 2.0f, 1.0f),
+        ModSlider::create(generate_name("LensDistortionStrength"), 0.0f, 2.0f, 1.0f),
+        ModSlider::create(generate_name("ChromaticAberrationStrength"), 0.0f, 2.0f, 1.0f),
+    };
 
 
     const ModCombo::Ptr m_reflex{ModCombo::create(generate_name("Reflex"), {"Off", "On", "On + Boost"}, 1)};
@@ -155,6 +171,13 @@ private:
         *m_effects[4],
         *m_effects[5],
         *m_effects[6],
+        *m_strengths[0],
+        *m_strengths[1],
+        *m_strengths[2],
+        *m_strengths[3],
+        *m_strengths[4],
+        *m_strengths[5],
+        *m_strengths[6],
         *m_reflex,
         *m_fg_enabled,
         *m_fg_multiplier,

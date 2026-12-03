@@ -41,6 +41,7 @@ private:
     bool m_created{};                                      // the camera had none, this one is ours
     bool m_game_enabled{};
     std::optional<int32_t> m_game_mode{};
+    std::optional<float> m_game_sky_boost{}; // the sky light multiplier the game had, while ours is in place
     bool m_shadows_disabled{};
 };
 } // namespace ptdlss

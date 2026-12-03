@@ -13,6 +13,7 @@
 #include "REFramework.hpp"
 #include "ptdlss/CmdListHook.hpp"
 #include "ScriptRunner.hpp"
+#include "Graphics.hpp"
 #include "PathTracingDLSS.hpp"
 #include "ptdlss/Re4SaveScan.hpp"
 
@@ -77,9 +78,6 @@ void PathTracingDLSS::on_draw_ui() {
             m_pt_samples->draw("Samples per pixel");
             m_pt_bounces->draw("Bounces");
 
-            if (m_pt_enabled->value() && !m_rr_enabled->value()) {
-                ImGui::TextWrapped("Path tracing is noisy on its own. Ray Reconstruction cleans it up.");
-            }
         }
 
         ImGui::TreePop();
@@ -119,6 +117,10 @@ void PathTracingDLSS::on_draw_ui() {
         if (!unavailable(sl::kFeatureDLSS_RR, "Ray Reconstruction")) {
             m_rr_enabled->draw("Enabled");
             ImGui::TextWrapped("Denoises ray traced lighting and upscales in one step, in place of Super Resolution. Uses its Quality and Sharpness.");
+
+            if (m_pt_enabled->value() && !m_rr_enabled->value()) {
+                ImGui::TextWrapped("Kept on while Path Tracing is enabled, which is too noisy without it.");
+            }
         }
 
         ImGui::TreePop();
@@ -171,6 +173,20 @@ void PathTracingDLSS::on_draw_ui() {
             if (m_game_settings.has((ptdlss::GameSettings::Effect)i)) {
                 m_effects[i]->draw(ptdlss::GameSettings::EFFECT_NAMES[i]);
             }
+        }
+
+        unfold();
+
+        if (ImGui::TreeNode("Strength")) {
+            ImGui::TextWrapped("1 is as strong as the game has the effect.");
+
+            for (size_t i = 0; i < m_strengths.size(); ++i) {
+                if (m_game_settings.has_strength((ptdlss::GameSettings::Effect)i)) {
+                    m_strengths[i]->draw(ptdlss::GameSettings::EFFECT_NAMES[i]);
+                }
+            }
+
+            ImGui::TreePop();
         }
 
         ImGui::TextDisabled("Engine settings found with the help of JoHien's Graphics Enhancement scripts.");
@@ -273,7 +289,7 @@ bool PathTracingDLSS::on_pre_post_effect_layer_draw(sdk::renderer::layer::PostEf
     const auto scene = (sdk::renderer::layer::Scene*)layer->get_parent();
 
     if (m_upscaling_active && scene != nullptr && scene->get_camera() == sdk::get_primary_camera()) {
-        m_stage->on_pre_post_effects(scene, (sdk::renderer::RenderContext*)render_context);
+        return m_stage->on_pre_post_effects(scene, (sdk::renderer::RenderContext*)render_context);
     }
 
     return true;
@@ -339,6 +355,10 @@ bool PathTracingDLSS::on_pre_overlay_layer_draw(sdk::renderer::layer::Overlay* l
     };
 
 #ifdef DEVELOPER
+    if (static bool recording{}; std::exchange(recording, m_frame_recorder.is_active()) != m_frame_recorder.is_active()) {
+        spdlog::info("[PathTracingDLSS] recording {} at frame {}", m_frame_recorder.is_active() ? "starts" : "ends", m_frame_index);
+    }
+
     if (m_frame_recorder.is_active()) {
         const auto state = scene->get_target_state("PostMainTarget");
         const auto view = state != nullptr ? state->get_rtv(0) : nullptr;
@@ -561,6 +581,11 @@ PathTracingDLSS::Quality PathTracingDLSS::resolve_quality() const {
     return height > 1440 ? Quality::Performance : Quality::Quality;
 }
 
+bool PathTracingDLSS::ray_reconstruction() const {
+    // A path traced image is too noisy to show without it.
+    return (m_rr_enabled->value() || (m_pt_enabled->value() && m_path_tracing.is_available())) && ptdlss::streamline::is_supported(sl::kFeatureDLSS_RR);
+}
+
 void PathTracingDLSS::update_upscaling() {
     if (!g_framework->is_dx12()) {
         return;
@@ -588,7 +613,7 @@ void PathTracingDLSS::update_upscaling() {
     static constexpr float SCALES[]{1.0f, 1.0f, 2.0f / 3.0f, 0.58f, 0.5f, 1.0f / 3.0f};
     // Ray Reconstruction upscales as well, so either one makes the engine render at the lower resolution.
     const auto active = (m_sr_enabled->value() && ptdlss::streamline::is_supported(sl::kFeatureDLSS)) ||
-                        (m_rr_enabled->value() && ptdlss::streamline::is_supported(sl::kFeatureDLSS_RR));
+                        ray_reconstruction();
 
     m_render_scale = SCALES[(int32_t)resolve_quality()];
     m_stage->update(active, m_render_scale);
@@ -608,11 +633,20 @@ void PathTracingDLSS::update_game_settings() {
     request.upscaling = m_upscaling_active;
     request.replace_antialiasing = m_stage != nullptr && !m_stage->uses_game_upscaler();
 
+    request.own_depth_of_field = m_upscaling_active && m_stage != nullptr &&
+                                 m_stage->replaces_depth_of_field(m_pt_enabled->value() && m_path_tracing.is_available());
+
     for (size_t i = 0; i < m_effects.size(); ++i) {
         request.effects[i] = (ptdlss::GameSettings::Choice)m_effects[i]->value();
+        request.strengths[i] = m_strengths[i]->value();
     }
 
     m_game_settings.update(request);
+
+    const auto lens = m_game_settings.lens().value_or(ptdlss::GameSettings::Lens{});
+    m_lens_focus = lens.focus;
+    m_lens_sensor = lens.sensor;
+    m_lens_f_number = lens.f_number;
 }
 
 sdk::renderer::Texture* PathTracingDLSS::get_placeholder(size_t slot, sdk::renderer::Texture* like) {
@@ -668,6 +702,7 @@ void PathTracingDLSS::on_stage_evaluate(sdk::renderer::RenderContext* context, s
         placeholders[i] = textures[i] != nullptr ? get_placeholder(i, textures[i]) : nullptr;
 
         if (resources[i] == nullptr || native(placeholders[i]) == nullptr) {
+            spdlog::debug("[PathTracingDLSS] frame {} skipped: no texture {}", m_frame_index, i);
             return;
         }
     }
@@ -681,11 +716,13 @@ void PathTracingDLSS::on_stage_evaluate(sdk::renderer::RenderContext* context, s
         const auto desc = texture->get_desc();
 
         if (inputs.width == 0 || inputs.height == 0 || desc->width < inputs.width || desc->height < inputs.height) {
+            spdlog::debug("[PathTracingDLSS] frame {} skipped: {}x{} wanted from a {}x{} texture", m_frame_index, inputs.width, inputs.height, desc->width, desc->height);
             return;
         }
     }
 
     if (output_desc->width < inputs.width || output_desc->height < inputs.height) {
+        spdlog::debug("[PathTracingDLSS] frame {} skipped: output {}x{} smaller than {}x{}", m_frame_index, output_desc->width, output_desc->height, inputs.width, inputs.height);
         return;
     }
 
@@ -713,6 +750,22 @@ void PathTracingDLSS::on_stage_evaluate(sdk::renderer::RenderContext* context, s
 
     frame.sharpness = m_sr_sharpness->value();
 
+    if (const float f_number = m_lens_f_number, sensor = m_lens_sensor, focus = m_lens_focus; f_number > 0.0f && sensor > 0.0f) {
+        // A thin lens: what is infinitely far away is blurred over focal length^2 / (f-number * (focus - focal
+        // length)) of the sensor. Taken as the radius, which is what matches the look of the engine's own.
+        const auto info = scene->get_jitter_disable_scene_info();
+        const auto unproject = info != nullptr ? info->inverse_projection_matrix : Matrix4x4f{};
+        const auto focal_length = info != nullptr ? 0.5f * sensor * info->projection_matrix[1][1] : 0.0f;
+        const auto strength = m_strengths[(size_t)ptdlss::GameSettings::Effect::DepthOfField]->value();
+
+        if (info != nullptr && focus > focal_length && unproject[3][2] != 0.0f) {
+            frame.dof_radius = strength * focal_length * focal_length / (f_number * (focus - focal_length)) / sensor * (float)output_desc->height;
+            frame.dof_focus = focus;
+            frame.dof_inverse_distance[0] = unproject[2][3] / unproject[3][2];
+            frame.dof_inverse_distance[1] = unproject[3][3] / unproject[3][2];
+        }
+    }
+
     auto& options = frame.options;
     options.mode = mode;
     options.outputWidth = output_desc->width;
@@ -729,16 +782,18 @@ void PathTracingDLSS::on_stage_evaluate(sdk::renderer::RenderContext* context, s
         {inputs.jitter.value_or(m_jitter).x * m_dev_jitter_scale_x->value(), inputs.jitter.value_or(m_jitter).y * m_dev_jitter_scale_y->value()}, inputs.reset);
 
     if (!constants) {
+        spdlog::debug("[PathTracingDLSS] frame {} skipped: no camera", m_frame_index);
         return;
     }
 
     frame.constants = *constants;
+    frame.constants.motionVectorsJittered = inputs.motion_jittered ? sl::Boolean::eTrue : sl::Boolean::eFalse;
 
     // Ray Reconstruction also wants to know what the surfaces are made of: the second and third G-buffer textures.
     sdk::renderer::Texture* gbuffer[2]{};
     sdk::renderer::Texture* gbuffer_placeholders[2]{};
 
-    if (m_rr_enabled->value() && ptdlss::streamline::is_supported(sl::kFeatureDLSS_RR)) {
+    if (ray_reconstruction()) {
         const auto state = scene->get_target_state("GBufferTarget");
         auto usable = state != nullptr && state->get_rtv_count() >= 3;
 
@@ -772,10 +827,20 @@ void PathTracingDLSS::on_stage_evaluate(sdk::renderer::RenderContext* context, s
         frame.expected_motion[1] = previous.y / previous.w;
     }
 
-    if (static uint32_t frames{}; frames++ % 240 < 4) {
-        spdlog::info("[PathTracingDLSS] frame {}: {}x{} (texture {}x{} format {}) -> {}x{} jitter ({}, {}) reset {} in place {} exposure {}", frames, inputs.width, inputs.height,
+    // A few frames now and then, and the first ones after a change of size.
+    static uint32_t logged_width{};
+    static uint32_t burst{};
+    static uint64_t logged_frame{};
+
+    if (std::exchange(logged_width, inputs.width) != inputs.width || m_frame_index - std::exchange(logged_frame, m_frame_index) > 1) {
+        burst = 6;
+    }
+
+    if (static uint32_t frames{}; frames++ % 240 < 4 || (burst > 0 && burst-- > 0)) {
+        spdlog::info("[PathTracingDLSS] frame {} ({}): {}x{} (texture {}x{} format {}) -> {}x{} jitter ({}, {}) reset {} in place {} exposure {} depth format {} lens {} m f/{} {} m blur {} px", frames, m_frame_index, inputs.width, inputs.height,
             inputs.color->get_desc()->width, inputs.color->get_desc()->height, (uint32_t)inputs.color->get_desc()->format,
-            output_desc->width, output_desc->height, constants->jitterOffset.x, constants->jitterOffset.y, inputs.reset, in_place, inputs.exposure != nullptr);
+            output_desc->width, output_desc->height, constants->jitterOffset.x, constants->jitterOffset.y, inputs.reset, in_place, inputs.exposure != nullptr,
+            (uint32_t)resources[1]->GetDesc().Format, m_lens_focus.load(), m_lens_f_number.load(), m_lens_sensor.load(), frame.dof_radius);
     }
 #endif
 
@@ -828,6 +893,8 @@ void PathTracingDLSS::poll_command_file() {
     for (IModValue& option : m_dev_options) {
         option.config_load(commands);
     }
+
+    Graphics::get()->on_config_load(commands); // the ultrawide options, for testing them without the menu
 
     if (commands.get<bool>("PathTracingDLSS_DumpRenderLayers").value_or(false)) {
         dump_render_layers();

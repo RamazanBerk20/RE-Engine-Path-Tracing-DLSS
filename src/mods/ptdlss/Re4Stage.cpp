@@ -22,7 +22,7 @@ constexpr size_t COLOR_VIEWS = 0x228;   // SRV*[2], render size, the scene is in
 constexpr size_t OUTPUT_VIEWS = 0x2D0;  // UAV*[2], display size
 constexpr size_t MOTION_VIEW = 0x3A0;
 constexpr size_t DEPTH_VIEW = 0x518;
-constexpr size_t JITTER = 0x478;        // float x, y: this frame's image offset in render pixels
+constexpr size_t JITTER = 0x478;        // float x, y: this frame's image offset, see execute_hook
 constexpr size_t UPSCALE_STATE = 0x490; // int, 0x16 while the temporal upscaler is ready to run
 constexpr size_t RESET = 0x4A5;         // bool
 constexpr size_t RENDER_RECT = 0x185C;  // float left, top, right, bottom
@@ -65,7 +65,10 @@ uint64_t execute_hook(void* upscaler, sdk::renderer::layer::Scene* scene, sdk::r
     inputs.reset = *(bool*)at(RESET) || upscaler_reset;
     // The velocity target is in clip space units: 2 is the whole image, y up.
     inputs.motion_scale = {(float)inputs.width * 0.5f, (float)inputs.height * -0.5f};
-    inputs.jitter = Vector2f{jitter[0], jitter[1]};
+    // Measured: the picture holds still only with the motion taken as jittered and the offset at half the value
+    // the engine keeps (at two render scales); otherwise it shakes by a fraction of a pixel every frame.
+    inputs.jitter = Vector2f{jitter[0] * 0.5f, jitter[1] * 0.5f};
+    inputs.motion_jittered = true;
 
     if (inputs.color == nullptr || inputs.output == nullptr || inputs.motion == nullptr || inputs.depth == nullptr) {
         static bool logged{};

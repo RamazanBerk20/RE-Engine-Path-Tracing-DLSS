@@ -4,6 +4,7 @@
 
 #include "ComputePass.hpp"
 #include "Upscaler.hpp"
+#include "shaders/dof.inc"
 #include "shaders/guides.inc"
 #include "shaders/sharpen.inc"
 #include "shaders/show.inc"
@@ -11,6 +12,7 @@
 namespace ptdlss {
 namespace {
 ComputePass g_sharpen{g_sharpen_shader};
+ComputePass g_dof{g_dof_shader};
 ComputePass g_guides{g_guides_shader};
 #ifdef DEVELOPER
 ComputePass g_show{g_show_shader};
@@ -359,27 +361,62 @@ void Upscaler::evaluate(ID3D12GraphicsCommandList* list, const UpscaleFrame& fra
         return fail("slEvaluateFeature", evaluated);
     }
 
-    const auto result = finish(list, frame.sharpness);
+    const auto result = finish(list, frame);
     list->CopyResource(frame.output, result);
     transition(list, result, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 }
 
-ID3D12Resource* Upscaler::finish(ID3D12GraphicsCommandList* list, float sharpness) {
-    if (sharpness > 0.0f) {
-        const auto desc = m_output->GetDesc();
-        const float constants[]{sharpness};
+ID3D12Resource* Upscaler::finish(ID3D12GraphicsCommandList* list, const UpscaleFrame& frame) {
+    const auto width = frame.options.outputWidth;
+    const auto height = frame.options.outputHeight;
+    auto source = m_output.Get();
+    auto target = m_sharpened.Get();
 
-        transition(list, m_output.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, SHADER_RESOURCE);
-        const auto sharpened = g_sharpen.dispatch(list, {{m_output.Get()}}, {m_sharpened.Get()}, constants, (uint32_t)desc.Width, desc.Height);
-        transition(list, m_output.Get(), SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    // A pass reads the image so far and writes the other one, which is the image from then on.
+    const auto read = [&] { transition(list, source, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, SHADER_RESOURCE); };
+    const auto written = [&](bool done) {
+        transition(list, source, SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
-        if (sharpened) {
-            transition(list, m_sharpened.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
-            return m_sharpened.Get();
+        if (done) {
+            std::swap(source, target);
         }
+    };
+
+    if (frame.sharpness > 0.0f) {
+        const float constants[]{frame.sharpness};
+
+        read();
+        written(g_sharpen.dispatch(list, {{source}}, {target}, constants, width, height));
     }
 
-    transition(list, m_output.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
-    return m_output.Get();
+    // The view a shader reads the engine's depth through.
+    auto depth_format = DXGI_FORMAT_UNKNOWN;
+
+    switch (frame.depth->GetDesc().Format) {
+    case DXGI_FORMAT_R32_TYPELESS: depth_format = DXGI_FORMAT_R32_FLOAT; break;
+    case DXGI_FORMAT_R32G8X24_TYPELESS: depth_format = DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS; break;
+    case DXGI_FORMAT_R24G8_TYPELESS: depth_format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS; break;
+    default: break;
+    }
+
+    if (frame.dof_radius > 0.0f && depth_format != DXGI_FORMAT_UNKNOWN) {
+        transition(list, frame.depth, D3D12_RESOURCE_STATE_COPY_SOURCE, SHADER_RESOURCE);
+
+        // The widest blur: more would show the gaps between the samples.
+        const auto max_radius = 0.02f * (float)height;
+
+        for (const auto part : {1.0f, 0.2f}) {
+            const float constants[]{(float)frame.render_width / (float)width, (float)frame.render_height / (float)height,
+                frame.dof_inverse_distance[0], frame.dof_inverse_distance[1], frame.dof_focus, frame.dof_radius * part, max_radius * part};
+
+            read();
+            written(g_dof.dispatch(list, {{source}, {frame.depth, depth_format}}, {target}, constants, width, height));
+        }
+
+        transition(list, frame.depth, SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    }
+
+    transition(list, source, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    return source;
 }
 } // namespace ptdlss

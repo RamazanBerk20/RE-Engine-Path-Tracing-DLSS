@@ -38,6 +38,29 @@ bool upscale_hook(sdk::renderer::layer::Scene* scene, sdk::renderer::RenderConte
     // millisecond; skip the original once the bindings it sets up for the tone mapping pass are replicated here.
     const auto scaled = g_upscale_hook->get_original<decltype(upscale_hook)>()(scene, context, before_tone_mapping, hdr_index);
 
+#ifdef DEVELOPER
+    // The first frames after the stage comes on or goes off.
+    static uint32_t burst{};
+    static bool was_enabled{};
+    static bool was_scaled{};
+
+    if (scene->get_camera() == sdk::get_primary_camera()) {
+        if (std::exchange(was_enabled, g_enabled.load()) != g_enabled || std::exchange(was_scaled, scaled) != scaled) {
+            burst = 10;
+        }
+
+        if (burst > 0) {
+            --burst;
+            const auto r = (float*)((uintptr_t)scene + SIZE_RECT);
+            const auto hdr = texture_of_state(*(sdk::renderer::TargetState**)((uintptr_t)scene + HDR_TARGETS + (hdr_index & 1) * sizeof(void*)));
+            const auto post = texture_of_state(scene->get_target_state("PostMainTarget"));
+            spdlog::info("[Stage] upscale: enabled {} scaled {} before tone mapping {} hdr index {} target {} rect {}x{} hdr texture {}x{} display {}x{}", g_enabled.load(), scaled, before_tone_mapping, hdr_index, *(void**)((uintptr_t)scene + EARLY_UPSCALE_UAV),
+                r[2] - r[0], r[3] - r[1], hdr != nullptr ? hdr->get_desc()->width : 0, hdr != nullptr ? hdr->get_desc()->height : 0,
+                post != nullptr ? post->get_desc()->width : 0, post != nullptr ? post->get_desc()->height : 0);
+        }
+    }
+#endif
+
     if (!g_enabled || g_native_size || scene->get_camera() != sdk::get_primary_camera()) {
         return scaled;
     }
@@ -144,12 +167,24 @@ public:
         }
     }
 
-    void on_pre_post_effects(sdk::renderer::layer::Scene* scene, sdk::renderer::RenderContext* context) override {
-        if (!g_enabled || !g_native_size) {
-            return;
+    bool on_pre_post_effects(sdk::renderer::layer::Scene* scene, sdk::renderer::RenderContext* context) override {
+        const auto rect = (float*)((uintptr_t)scene + SIZE_RECT);
+
+        if (!g_enabled) {
+            return true;
         }
 
-        const auto rect = (float*)((uintptr_t)scene + SIZE_RECT);
+        if (!g_native_size) {
+            // The first frame below display size has no upscale target yet, and the engine's tone mapping then
+            // shows a white frame (the game's own FSR does it too). That frame keeps the previous image instead.
+            const auto display = texture_of_state(scene->get_target_state("PostMainTarget"));
+            const auto missing = *(void**)((uintptr_t)scene + EARLY_UPSCALE_UAV) == nullptr && display != nullptr &&
+                                 rect[2] - rect[0] < (float)display->get_desc()->width;
+
+            // At most two frames, in case the engine only makes it while drawing them.
+            m_skipped = missing ? m_skipped + 1 : 0;
+            return m_skipped == 0 || m_skipped > 2;
+        }
 
         StageInputs inputs{};
         inputs.color = texture_of_state(scene->get_hdr_target());
@@ -168,9 +203,14 @@ public:
             inputs.color->get_desc()->width == inputs.width && inputs.color->get_desc()->height == inputs.height) {
             g_on_evaluate(context, scene, inputs);
         }
+
+        return true;
     }
 
     bool post_effects_after() const override { return false; }
+    // The engine's runs before the stage: on path tracing noise that Ray Reconstruction has not removed yet,
+    // which it turns into flickering discs.
+    bool replaces_depth_of_field(bool path_tracing) const override { return path_tracing; }
     bool uses_game_upscaler() const override { return true; }
 
 private:
@@ -182,6 +222,7 @@ private:
 
     std::optional<Settings> m_game_settings{}; // the game's own choice, put back when the stage is turned off
     uint32_t m_fsr_level{1};
+    uint32_t m_skipped{}; // frames in a row without an upscale target
 };
 } // namespace
 

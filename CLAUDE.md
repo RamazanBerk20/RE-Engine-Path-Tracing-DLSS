@@ -31,7 +31,8 @@ RE4 (2023). Resident Evil Requiem already ships these and is out of scope.
 
 ## Rules of the mod
 
-- Features do not depend on each other unless NVIDIA requires it (Frame Generation needs Reflex).
+- Features do not depend on each other unless NVIDIA requires it (Frame Generation needs Reflex). One exception,
+  by the owner's choice: Path Tracing forces Ray Reconstruction on, because it is too noisy to look at without.
 - The HUD is never upscaled, jittered or ghosted: upscaling runs on the scene before the engine draws its GUI,
   and Frame Generation gets the HUD-less image.
 - Mod settings override the game's own settings. A game effect that cannot work with upscaling or path

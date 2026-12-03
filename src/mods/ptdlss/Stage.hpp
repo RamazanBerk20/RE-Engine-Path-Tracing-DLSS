@@ -21,6 +21,7 @@ struct StageInputs {
     Vector2f motion_scale{1.0f, 1.0f};
     // This frame's image offset in render pixels when the engine jitters the camera itself. Otherwise the mod does.
     std::optional<Vector2f> jitter{};
+    bool motion_jittered{};             // the motion texture includes the change of jitter
 };
 
 using OnEvaluate = std::function<void(sdk::renderer::RenderContext* context, sdk::renderer::layer::Scene* scene, const StageInputs& inputs)>;
@@ -34,11 +35,15 @@ public:
     // engine gets its own settings back.
     virtual void update(bool enabled, float scale) = 0;
 
-    // The main scene's post effect chain is about to be recorded.
-    virtual void on_pre_post_effects(sdk::renderer::layer::Scene* scene, sdk::renderer::RenderContext* context) {}
+    // The main scene's post effect chain is about to be recorded. False skips it for this frame, which leaves the
+    // previous frame's image on screen.
+    virtual bool on_pre_post_effects(sdk::renderer::layer::Scene* scene, sdk::renderer::RenderContext* context) { return true; }
 
     // True when post effects (depth of field, motion blur) run after the stage, on the upscaled image.
     virtual bool post_effects_after() const = 0;
+
+    // True when the engine's depth of field cannot be used with this stage, and the mod's own has to take its place.
+    virtual bool replaces_depth_of_field(bool path_tracing) const { return false; }
 
     // True when the stage needs the game's own anti-aliasing and upscaler options for itself. Otherwise they
     // are simply switched off while DLSS runs (see GameSettings).

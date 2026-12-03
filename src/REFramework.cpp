@@ -1943,7 +1943,10 @@ void REFramework::preserve_main_window_position(const char* window_name) {
 void REFramework::draw_ui() {
     std::lock_guard _{m_input_mutex};
 
-    ImGui::GetIO().MouseDrawCursor = m_draw_ui && REFrameworkConfig::get()->is_always_show_cursor();
+    // A game that draws its own pointer keeps the system's hidden (RE Village); the menu then draws one itself.
+    CURSORINFO cursor{sizeof(CURSORINFO)};
+    const auto cursor_hidden = GetCursorInfo(&cursor) != FALSE && (cursor.flags & CURSOR_SHOWING) == 0;
+    ImGui::GetIO().MouseDrawCursor = m_draw_ui && (REFrameworkConfig::get()->is_always_show_cursor() || cursor_hidden);
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange; // causes bugs with the cursor
 
     if (!m_draw_ui) {

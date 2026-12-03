@@ -55,6 +55,9 @@ public:
 
 private:
     void fix_ui_element(REComponent* gui_element);
+    // RE Village's menu cursor: the scale of the panel it is drawn in.
+    void scale_re8_cursor(REGameObject* game_object, float scale);
+    float m_re8_cursor_scale{1.0f}; // what the picture's shape needs, see on_scene_layer_update
     void do_scope_tweaks(sdk::renderer::layer::Scene* layer);
     void do_ultrawide_fix();
     void do_ultrawide_fov_restore(bool force = false);
@@ -171,6 +174,7 @@ private:
 
     std::recursive_mutex m_fov_mutex{};
     std::unordered_map<::REManagedObject*, float> m_fov_map{};
+    std::unordered_map<::REManagedObject*, float> m_fov_written{}; // what the fix set each camera's FOV to, until it is put back
     std::unordered_map<::REManagedObject*, bool> m_vertical_fov_map{};
 
     struct {

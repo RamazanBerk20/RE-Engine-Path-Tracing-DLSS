@@ -127,8 +127,21 @@ public:
 
         const auto context = sdk::get_thread_context();
         const auto current = get_rate->call<float>(context, config);
+        const auto scene = g_main_scene.load();
 
-        if (enabled) {
+        // The engine sizes a scene layer's images for DLSS (render size in, display size out) only when the
+        // render scale changes while the layer's DLSS flag is already set. A layer that comes up with the scale
+        // in place, at boot or after a load, ends up with a display image of render size, shown in the corner.
+        // So a new main scene first gets a few frames at the game's own scale.
+        if (enabled && scene != nullptr && scene != m_scaled_scene) {
+            m_scaled_scene = scene;
+            m_settle_frames = 3;
+        }
+
+        const auto apply = enabled && scene != nullptr && m_settle_frames == 0;
+        m_settle_frames -= m_settle_frames > 0 ? 1 : 0;
+
+        if (apply) {
             if (!m_game_scale) {
                 m_game_scale = current;
             }
@@ -140,12 +153,20 @@ public:
             set_rate->call<void*>(context, config, *m_game_scale);
             m_game_scale.reset();
         }
+
+        if (!enabled) {
+            m_scaled_scene = nullptr;
+        }
     }
 
     bool post_effects_after() const override { return true; }
+    // The engine's covers only the top left of the upscaled picture: a part of render size.
+    bool replaces_depth_of_field(bool) const override { return true; }
 
 private:
     std::optional<float> m_game_scale{}; // the game's own value, put back when the stage is turned off
+    sdk::renderer::layer::Scene* m_scaled_scene{}; // the main scene the scale was last applied for (never dereferenced)
+    uint32_t m_settle_frames{};
 };
 } // namespace
 

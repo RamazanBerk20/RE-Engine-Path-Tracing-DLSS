@@ -1,4 +1,4 @@
-# Where the work stands (2026-12-03)
+# Where the work stands (2026-12-03, evening)
 
 ## Seen working in the running game
 - DLSS Super Resolution, all quality modes, sharpness: RE2, RE3, RE4, RE7, RE Village.
@@ -18,6 +18,23 @@
   shot means the aim button had let go, not a Frame Generation fault. RE7 has no HUD in its save; it shares
   RE2/RE3's code path.
 - JoHien's credit is in the menu, under Game Effects.
+- Path Tracing turns Ray Reconstruction on with it (menu says so under Ray Reconstruction): RE7, RE2, RE3, RE4,
+  RE Village show no flicker with a still camera (`test/flicker.py`).
+- RE7: the Path Tracing switch works (the tracer restarted, and never drew, whenever its mode was written, even
+  unchanged); the picture fills the screen when the game starts with DLSS (`ptdlss/NativeStage.cpp`).
+- Depth of field: the mod's own (`ptdlss/shaders/dof.hlsl`) replaces the engine's where that cannot work: RE2/RE3/RE7
+  with DLSS (the engine's covers only a render-size corner) and RE Village with Path Tracing (flickering discs).
+  Seen in RE7's menu and RE Village's main menu; RE2/RE3 have no depth of field in their saves.
+- Strength sliders (Game Effects > Strength, 0-2, 1 = the game's): motion blur, film grain, lens distortion and
+  chromatic aberration seen working in RE7; RE3 lists six (no lens flare there).
+- RE Village: no white frame when Super Resolution comes on (14 of 14 switches recorded; the engine's first frame
+  without its upscale target is skipped, the game's own FSR flashes the same way); main menu no longer zoomed with
+  the ultrawide fix; the REFramework menu draws a cursor; the menu pointer lines up in all four combinations of
+  the ultrawide fix at startup and switched while running.
+- RE4: no more fast slight shake with DLSS. Its motion vectors include the jitter and its jitter value is twice
+  the offset (`ptdlss/Re4Stage.cpp`); flicker with Super Resolution went from 48% of the picture to 3%, with Path
+  Tracing from 39% to 1% (`test/shake.py`, `test/flicker.py`).
+- RE2/RE3 inventory backdrop covers the screen at 16:10 (RE3's stopped 4% short on the right).
 
 ## Open
 - RE4 objects popping in and out: NOT fixed, on the owner's decision. Cause: the engine's CS_InstancingCompaction
@@ -26,15 +43,22 @@
   An in-mod workaround through VKD3D_SHADER_QUIRKS was written and removed again on request (git history:
   `b5b262e6`, removed in `f3614734`); it was never confirmed by eye.
 - RE4 shadow flicker: part of the pop-in above (the owner's observation), not a separate problem.
-- No replacement depth of field / motion blur was written: the games' own were not found broken. In RE Village
-  they run before the upscale.
+- RE7: ghosting over the opening video cutscene, reported by the owner. Not reproduced: reaching it means a new
+  game, which overwrites the autosave.
+- RE4 Frame Generation still gets the motion vectors as unjittered (Super Resolution now does not); not checked
+  whether generated frames wobble.
+- Motion blur needed no replacement (whole picture with DLSS in RE7). In RE Village bloom and motion blur run
+  before DLSS, at render size; no flicker seen with Path Tracing.
 
 ## Testing
 - `dev/ptdlss/test/<game>_ingame.sh`: deploy, start, continue the last save (they close every other game first).
   `features.sh <game>` steps through every feature and leaves screenshots in `$PTDLSS_OUT`.
 - Options while the game runs: `key=value` lines in `<game>/reframework/ptdlss_cmd.txt`.
   Dev extras: `PathTracingDLSS_RunLua=<file>`, `PathTracingDLSS_RecordFrames=<n>` (512x288 raw frames, see
-  `pops.py` and `flicker.py`), `PathTracingDLSS_DevGuideView=<1..16>`, `PathTracingDLSS_DevLogGui=true`.
+  `pops.py`, `flicker.py` and `shake.py`), `PathTracingDLSS_DevGuideView=<1..16>`, `PathTracingDLSS_DevLogGui=true`,
+  `PathTracingDLSS_RunLua=<file in reframework/>` (`lua/camset.lua`, `lua/typedump.lua`), and every `Graphics_*` option.
+- Tests change the saved settings (REFramework saves on exit, command file values included): copy the game's
+  config to `config-backup/` first and back afterwards.
 - After changing a shader: `scripts/compile-shaders.sh`.
 - Always close the game afterwards: `scripts/game.sh stop <game>`.
 

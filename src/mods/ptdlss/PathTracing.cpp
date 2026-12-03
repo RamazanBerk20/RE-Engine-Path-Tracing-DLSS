@@ -47,8 +47,12 @@ struct Engine {
     sdk::REMethodDefinition* set_enabled{method("set_Enabled")};
     sdk::REMethodDefinition* get_mode{method("get_RaytracingMode")};
     sdk::REMethodDefinition* set_mode{method("set_RaytracingMode")};
+    sdk::REMethodDefinition* get_bounce{method("getBounce")};
     sdk::REMethodDefinition* set_bounce{method("setBounce")};
+    sdk::REMethodDefinition* get_samples{method("getSpp")};
     sdk::REMethodDefinition* set_samples{method("setSpp")};
+    sdk::REMethodDefinition* get_sky_boost{method("get_IBLBoost")};
+    sdk::REMethodDefinition* set_sky_boost{method("set_IBLBoost")};
     sdk::REMethodDefinition* get_shadows{renderer != nullptr ? renderer->get_method("get_DynamicShadowEnable") : nullptr};
     sdk::REMethodDefinition* set_shadows{renderer != nullptr ? renderer->get_method("set_DynamicShadowEnable") : nullptr};
 
@@ -82,11 +86,9 @@ void PathTracing::update(const PathTracingSettings& settings) {
     auto component = object != nullptr ? (sdk::ManagedObject*)object->get_transform()->find<REComponent>(engine.type->get_type()) : nullptr;
     const auto context = sdk::get_thread_context();
 
-    // The camera changed (a new scene): what we remembered belongs to an object that is gone.
+    // Another camera (a new scene, a menu): the one we changed gets the game's settings back.
     if (m_component.get() != nullptr && component != m_component.get()) {
-        m_component.reset();
-        m_created = false;
-        m_game_mode.reset();
+        restore();
     }
 
     if (!settings.enabled || object == nullptr) {
@@ -112,16 +114,31 @@ void PathTracing::update(const PathTracingSettings& settings) {
         spdlog::info("[PathTracing] On (the game had ray tracing {} in mode {})", m_game_enabled ? "on" : "off", *m_game_mode);
     }
 
-    // Every frame: the games change these themselves from one area to the next.
-    engine.set_enabled->call<void>(context, component, true);
-    engine.set_mode->call<void>(context, component, *engine.pure);
+    // Every frame, because the games change these themselves from one area to the next. Only what differs is
+    // written: RE7's tracer starts over when its mode is set, even to the mode it has, and never gets to draw.
+    if (!engine.get_enabled->call<bool>(context, component)) {
+        engine.set_enabled->call<void>(context, component, true);
+    }
 
-    if (engine.set_bounce != nullptr) {
+    if (engine.get_mode->call<int32_t>(context, component) != *engine.pure) {
+        engine.set_mode->call<void>(context, component, *engine.pure);
+    }
+
+    if (engine.get_bounce != nullptr && engine.set_bounce != nullptr && engine.get_bounce->call<int32_t>(context, component) != settings.bounces) {
         engine.set_bounce->call<void>(context, component, settings.bounces);
     }
 
-    if (engine.set_samples != nullptr) {
+    if (engine.get_samples != nullptr && engine.set_samples != nullptr && engine.get_samples->call<int32_t>(context, component) != settings.samples) {
         engine.set_samples->call<void>(context, component, settings.samples);
+    }
+
+    // RE7 multiplies the sky's light by 3 for its own, hybrid ray tracing, which leaves a path traced forest
+    // without contrast. A path traced picture takes the sky as it is, or dimmer where a game has it so.
+    if (engine.get_sky_boost != nullptr && engine.set_sky_boost != nullptr) {
+        if (const auto boost = engine.get_sky_boost->call<float>(context, component); boost > 1.0f) {
+            m_game_sky_boost = boost;
+            engine.set_sky_boost->call<void>(context, component, 1.0f);
+        }
     }
 
     // Shadows are traced now; the shadow maps would only cost time.
@@ -143,10 +160,15 @@ void PathTracing::restore() {
             engine.set_enabled->call<void>(context, component, m_game_enabled);
         }
 
+        if (m_game_sky_boost && engine.set_sky_boost != nullptr) {
+            engine.set_sky_boost->call<void>(context, component, *m_game_sky_boost);
+        }
+
         spdlog::info("[PathTracing] Off");
         m_component.reset();
         m_created = false;
         m_game_mode.reset();
+        m_game_sky_boost.reset();
     }
 
     if (std::exchange(m_shadows_disabled, false) && engine.set_shadows != nullptr) {

@@ -452,9 +452,26 @@ void Graphics::fix_ui_element(REComponent* gui_element) {
     }
 }
 
+void Graphics::scale_re8_cursor(REGameObject* game_object, float scale) {
+    const auto gui = game_object->get_transform()->find<REComponent*>("via.gui.GUI");
+    const auto context = sdk::get_thread_context();
+    const auto view = gui != nullptr ? sdk::call_object_func_easy<::REManagedObject*>((::REManagedObject*)gui, "get_View") : nullptr;
+    const auto panel = view != nullptr ? sdk::call_object_func_easy<::REManagedObject*>(view, "get_Child") : nullptr;
+
+    if (panel != nullptr) {
+        Vector4f size{scale, scale, 1.0f, 0.0f};
+        sdk::call_object_func<void*>(panel, "set_Scale", context, panel, &size);
+    }
+}
+
 bool Graphics::on_pre_gui_draw_element(REComponent* gui_element, void* primitive_context) {
     if (m_disable_gui->value()) {
         return false;
+    }
+
+    // Not part of the fix: the picture keeps the shape it had at startup when the fix is switched while the game runs.
+    if (sdk::GameIdentity::get().is_re8() && gui_element->get_game_object() != nullptr && gui_element->get_game_object()->get_name() == "GUIMouseCursor") {
+        scale_re8_cursor(gui_element->get_game_object(), m_re8_cursor_scale);
     }
 
     if (!m_ultrawide_fix->value()) {
@@ -507,37 +524,15 @@ bool Graphics::on_pre_gui_draw_element(REComponent* gui_element, void* primitive
                 const auto panel = view != nullptr ? sdk::call_object_func_easy<::REManagedObject*>(view, "get_Child") : nullptr;
 
                 if (panel != nullptr && m_backbuffer_size.has_value()) {
-                    // At 16:10 the panel is 8% short; other shapes lose what they are wider than 16:9.
+                    // At 16:10 RE3's stops 4% short on the right even at 1.1 (measured); other shapes lose what they
+                    // are wider than 16:9. The panel shows a blurred capture of the scene, so a margin does not show.
                     const auto aspect = (float)(*m_backbuffer_size)[0] / (float)(*m_backbuffer_size)[1];
-                    const auto scale = (std::max)(1.10f, aspect / (16.0f / 9.0f) * 1.03f);
+                    const auto scale = (std::max)(1.20f, aspect / (16.0f / 9.0f) * 1.12f);
                     // The panel scales about its top left corner; its canvas is 1920x1080.
                     Vector4f size{scale, scale, 1.0f, 0.0f};
                     Vector4f position{(scale - 1.0f) * -960.0f, (scale - 1.0f) * -540.0f, 0.0f, 0.0f};
                     sdk::call_object_func<void*>(panel, "set_Scale", context, panel, &size);
                     sdk::call_object_func<void*>(panel, "set_Position", context, panel, &position);
-                }
-            }
-
-            break;
-
-        case "GUIMouseCursor"_fnv: // RE Village menu cursor
-            // The game places its cursor as if the screen were 16:9 at the window's height, and draws it in a
-            // canvas scaled to the window's width. On a screen taller than 16:9 the cursor then sits at a
-            // fraction of the pointer's position (90% at 16:10), above and left of what the pointer selects.
-            if (sdk::GameIdentity::get().is_re8() && m_backbuffer_size.has_value()) {
-                const auto gui = game_object->get_transform()->find<REComponent*>("via.gui.GUI");
-                const auto context = sdk::get_thread_context();
-                const auto view = gui != nullptr ? sdk::call_object_func_easy<::REManagedObject*>((::REManagedObject*)gui, "get_View") : nullptr;
-                const auto panel = view != nullptr ? sdk::call_object_func_easy<::REManagedObject*>(view, "get_Child") : nullptr;
-
-                if (panel != nullptr) {
-                    const auto width = (float)(*m_backbuffer_size)[0];
-                    const auto height = (float)(*m_backbuffer_size)[1];
-                    const auto shortfall = height / (1080.0f * (std::min)(width / 1920.0f, height / 1080.0f));
-                    // Measured: the cursor's position moves with the square of the panel's scale.
-                    const auto scale = std::sqrt(shortfall);
-                    Vector4f size{scale, scale, 1.0f, 0.0f};
-                    sdk::call_object_func<void*>(panel, "set_Scale", context, panel, &size);
                 }
             }
 
@@ -715,6 +710,23 @@ void Graphics::on_scene_layer_update(sdk::renderer::layer::Scene* layer, void* r
     if (sdk::GameIdentity::get().is_re4()) {
         do_scope_tweaks(layer);
     }
+
+    // RE Village places its menu cursor as if the picture were 16:9 at its height, and draws it in a canvas
+    // scaled to its width. In a picture taller than 16:9 (the ultrawide fix at startup, else it is letterboxed)
+    // the cursor then sits at a fraction of the pointer's position, 90% at 16:10.
+    if (sdk::GameIdentity::get().is_re8() && layer->get_camera() == sdk::get_primary_camera()) {
+        const auto state = layer->get_target_state("PostMainTarget");
+        const auto rtv = state != nullptr ? state->get_rtv(0) : nullptr;
+        const auto texture = rtv != nullptr ? rtv->get_texture_d3d12().get() : nullptr;
+
+        if (texture != nullptr) {
+            const auto width = (float)texture->get_desc()->width;
+            const auto height = (float)texture->get_desc()->height;
+            const auto shortfall = height / (1080.0f * (std::min)(width / 1920.0f, height / 1080.0f));
+            // Measured: the cursor's position moves with the square of the panel's scale.
+            m_re8_cursor_scale = std::sqrt(shortfall);
+        }
+    }
 }
 
 void Graphics::do_ultrawide_fix() {
@@ -817,25 +829,41 @@ void Graphics::do_ultrawide_fov_restore(bool force) {
     static auto set_fov_method = via_camera->get_method("set_FOV");
     static auto set_vertical_enable_method = via_camera->get_method("set_VerticalEnable");
 
+    static auto get_fov_method = via_camera->get_method("get_FOV");
+
     std::scoped_lock _{m_fov_mutex};
+
+    // A camera whose FOV is no longer what the fix wrote was set up by the game in the meantime (RE Village's
+    // main menu does that once). Putting the old values back would undo it for good, so it keeps what it has.
+    const auto set_by_game = [&](auto camera) {
+        const auto written = m_fov_written.find(camera);
+        return get_fov_method != nullptr && written != m_fov_written.end() &&
+               get_fov_method->call<float>(sdk::get_thread_context(), camera) != written->second;
+    };
+
+    if (set_vertical_enable_method != nullptr) {
+        for (auto it : m_vertical_fov_map) {
+            auto camera = it.first;
+            if (!set_by_game(camera)) {
+                set_vertical_enable_method->call(sdk::get_thread_context(), camera, m_vertical_fov_map[camera]);
+            }
+            camera->release();
+        }
+        m_vertical_fov_map.clear();
+    }
 
     if (set_fov_method != nullptr) {
         for (auto it : m_fov_map) {
             auto camera = it.first;
-            set_fov_method->call(sdk::get_thread_context(), camera, m_fov_map[camera]);
+            if (!set_by_game(camera)) {
+                set_fov_method->call(sdk::get_thread_context(), camera, m_fov_map[camera]);
+            }
             camera->release();
         }
         m_fov_map.clear();
     }
 
-    if (set_vertical_enable_method != nullptr) {
-        for (auto it : m_vertical_fov_map) {
-            auto camera = it.first;
-            set_vertical_enable_method->call(sdk::get_thread_context(), camera, m_vertical_fov_map[camera]);
-            camera->release();
-        }
-        m_vertical_fov_map.clear();
-    }
+    m_fov_written.clear();
 }
 
 float hor_to_ver_fov(float fov, float aspect_ratio) {
@@ -967,6 +995,9 @@ void Graphics::set_ultrawide_fov(bool use_vertical_fov) {
             set_fov_method->call(sdk::get_thread_context(), camera, is_vertical_fov_enabled ? vfov : hfov_corrected);
         }
     }
+
+    std::scoped_lock _{m_fov_mutex};
+    m_fov_written[camera] = get_fov_method->call<float>(sdk::get_thread_context(), camera);
 }
 
 #if defined(REFRAMEWORK_UNIVERSAL) || TDB_VER >= 69
