@@ -1672,8 +1672,6 @@ if(REF_BUILD_FRAMEWORK AND CMAKE_SIZEOF_VOID_P EQUAL 8) # build-framework
 		"src/mods/ptdlss/NativeStage.cpp"
 		"src/mods/ptdlss/PathTracing.cpp"
 		"src/mods/ptdlss/PathTracing.hpp"
-		"src/mods/ptdlss/ProtonFixes.cpp"
-		"src/mods/ptdlss/ProtonFixes.hpp"
 		"src/mods/ptdlss/Re4SaveScan.cpp"
 		"src/mods/ptdlss/Re4SaveScan.hpp"
 		"src/mods/ptdlss/Re4Stage.cpp"

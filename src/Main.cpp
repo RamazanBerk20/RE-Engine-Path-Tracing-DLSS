@@ -16,7 +16,6 @@ extern "C" {
 };
 
 #include "mods/IntegrityCheckBypass.hpp"
-#include "mods/ptdlss/ProtonFixes.hpp"
 #include "mods/ptdlss/Re4SaveScan.hpp"
 #include "mods/ptdlss/Streamline.hpp"
 #include "ExceptionHandler.hpp"
@@ -153,7 +152,6 @@ BOOL APIENTRY DllMain(HANDLE handle, DWORD reason, LPVOID reserved) {
         IntegrityCheckBypass::hook_rtl_exit_user_process();
         IntegrityCheckBypass::hook_crt_exit();
 
-        ptdlss::install_proton_shader_quirks();
         ptdlss::streamline::install_early_hooks();
 
         CreateThread(nullptr, 0, (LPTHREAD_START_ROUTINE)startup_thread, handle, 0, nullptr);
