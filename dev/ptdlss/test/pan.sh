@@ -1,6 +1,6 @@
 #!/bin/bash
 # pan.sh <name> [dx per step]: rotate the camera with the mouse for ~3 s and take a screenshot in the middle of it
-S=/tmp/claude-1000/-home-ramazan--claude-spares-spare-dkLz4e/681b44ef-f929-43f1-b066-aa149c8b07d8/scratchpad
+T=$(cd "$(dirname "$0")" && pwd); S=${PTDLSS_OUT:-/tmp/ptdlss-shots}; mkdir -p "$S"
 dx=${2:-12}
 ( for i in $(seq 1 150); do xdotool mousemove_relative -- $dx 0; sleep 0.02; done ) &
 sleep 1.5

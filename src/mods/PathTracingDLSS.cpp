@@ -33,6 +33,15 @@ void PathTracingDLSS::on_config_save(utility::Config& cfg) {
 }
 
 void PathTracingDLSS::on_draw_ui() {
+    // Dev: everything unfolded, for screenshots of the whole menu.
+    const auto unfold = [this] {
+        if (m_dev_open_menu->value()) {
+            ImGui::SetNextItemOpen(true);
+        }
+    };
+
+    unfold();
+
     if (!ImGui::CollapsingHeader("Path Tracing & DLSS")) {
         return;
     }
@@ -56,6 +65,9 @@ void PathTracingDLSS::on_draw_ui() {
 
     ImGui::PushID("PathTracingDLSS");
 
+    unfold();
+
+
     if (ImGui::TreeNode("Path Tracing")) {
         if (!m_path_tracing.is_available()) {
             ImGui::TextWrapped("This version of the game has no path tracer.");
@@ -72,11 +84,17 @@ void PathTracingDLSS::on_draw_ui() {
         ImGui::TreePop();
     }
 
+    unfold();
+
+
     if (ImGui::TreeNode("DLSS Super Resolution")) {
         if (!unavailable(sl::kFeatureDLSS, "DLSS")) {
             m_sr_enabled->draw("Enabled");
             m_sr_quality->draw("Quality");
             m_sr_sharpness->draw("Sharpness");
+
+            unfold();
+
 
             if (ImGui::TreeNode("Advanced")) {
                 m_sr_model->draw("Model");
@@ -93,6 +111,9 @@ void PathTracingDLSS::on_draw_ui() {
         ImGui::TreePop();
     }
 
+    unfold();
+
+
     if (ImGui::TreeNode("DLSS Ray Reconstruction")) {
         if (!unavailable(sl::kFeatureDLSS_RR, "Ray Reconstruction")) {
             m_rr_enabled->draw("Enabled");
@@ -101,6 +122,9 @@ void PathTracingDLSS::on_draw_ui() {
 
         ImGui::TreePop();
     }
+
+    unfold();
+
 
     if (ImGui::TreeNode("DLSS Frame Generation")) {
         if (!unavailable(sl::kFeatureDLSS_G, "Frame Generation")) {
@@ -121,6 +145,9 @@ void PathTracingDLSS::on_draw_ui() {
         ImGui::TreePop();
     }
 
+    unfold();
+
+
     if (ImGui::TreeNode("NVIDIA Reflex")) {
         if (!unavailable(sl::kFeatureReflex, "Reflex")) {
             m_reflex->draw("Low latency");
@@ -132,6 +159,9 @@ void PathTracingDLSS::on_draw_ui() {
 
         ImGui::TreePop();
     }
+
+    unfold();
+
 
     if (ImGui::TreeNode("Game Effects")) {
         ImGui::TextWrapped("Chosen here, these win over the game's own options menu.");
@@ -146,6 +176,8 @@ void PathTracingDLSS::on_draw_ui() {
     }
 
 #ifdef DEVELOPER
+    unfold();
+
     if (ImGui::TreeNode("Developer")) {
         if (ImGui::Button("Dump render layers to log")) {
             dump_render_layers();

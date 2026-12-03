@@ -124,6 +124,7 @@ private:
 
     // Tuning values for bring-up, set through the command file.
     const ModToggle::Ptr m_dev_skip_evaluate{ModToggle::create(generate_name("DevSkipEvaluate"), false)};
+    const ModToggle::Ptr m_dev_open_menu{ModToggle::create(generate_name("DevOpenMenu"), false)};
     const ModToggle::Ptr m_dev_log_motion{ModToggle::create(generate_name("DevLogMotion"), false)};
     const ModSlider::Ptr m_dev_motion_scale_x{ModSlider::create(generate_name("DevMotionScaleX"), -4.0f, 4.0f, 1.0f)};
     const ModSlider::Ptr m_dev_motion_scale_y{ModSlider::create(generate_name("DevMotionScaleY"), -4.0f, 4.0f, 1.0f)};
@@ -156,6 +157,7 @@ private:
 
     ValueList m_dev_options{
         *m_dev_skip_evaluate,
+        *m_dev_open_menu,
         *m_dev_log_motion,
         *m_dev_motion_scale_x,
         *m_dev_motion_scale_y,
