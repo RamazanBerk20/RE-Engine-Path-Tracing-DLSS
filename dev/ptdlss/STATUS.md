@@ -1,35 +1,43 @@
-# Where the work stands (2026-12-02, stopped for a shutdown)
+# Where the work stands (2026-12-03)
 
-## Done and seen working in the running game
-- DLSS Super Resolution: RE2, RE3, RE7, RE Village, RE4 (all quality modes, live switching).
-- Sharpness (own pass after DLSS): RE2.
-- Frame Generation 2x/4x/Auto and Reflex: RE2, RE Village. The GUI-less image is tagged, so the GUI stays out of
-  the interpolation (checked with the REFramework menu over a moving scene in RE2).
-- Path Tracing (pure, raster shadows off, samples and bounces): RE Village, RE2 (also starting the game with it on).
-- Ray Reconstruction: RE Village and RE2, with and without path tracing.
+## Seen working in the running game
+- DLSS Super Resolution, all quality modes, sharpness: RE2, RE3, RE4, RE7, RE Village.
+- Frame Generation (2x, Auto) and Reflex: RE2, RE3, RE4, RE Village. RE7: engaged without errors, no useful
+  picture (the save is a boss fight and the player died during the run).
+- Path Tracing and Ray Reconstruction: RE2, RE3, RE4, RE Village (G-buffer decode checked in each). RE7: ran
+  without errors, same caveat.
+- Image brightness is the same with DLSS off / DLAA / Quality / Performance / Ray Reconstruction in RE2, RE3, RE4
+  and RE Village. RE2/RE3/RE7 needed a fix for that (see `ptdlss/NativeStage.cpp`, `upscale_hook`).
+- Menu: one "Path Tracing & DLSS" header, a node per feature, Advanced under Super Resolution, Game Effects.
+- Game Effects combos write through to the engine's render config and restore (checked in RE2).
+- RE4 boot: save decryption 20 s -> 0.5 s with 14 saves, output verified identical (`ptdlss/Re4SaveScan.cpp`).
+- Ultrawide fix at 16:10: RE2 inventory backdrop fills the screen, RE Village menu cursor matches the pointer;
+  RE3 and RE4 looked right as they were.
 
-## Written and compiling, NOT yet run in a game
-- The final menu (`on_draw_ui`), the Model option (CNN / Transformer), `ptdlss/GameSettings` (Game Effects
-  combos; interlaced/checkerboard, game anti-aliasing and FSR switched off while DLSS runs).
-  First thing to check: RE2 with DLSS on and the game's anti-aliasing forced to NONE still looks right, and each
-  Game Effects combo really changes the effect (the games may re-apply their own values from scripts).
-
-## Not started
-- Frame Generation on RE3, RE7, RE4. Path Tracing and Ray Reconstruction on RE3, RE7, RE4 (check the G-buffer
-  decode there with `PathTracingDLSS_DevGuideView=14` and `16`: no red, right halves of round objects red).
-- Motion blur and depth of field with DLSS on: look at them in each game. In RE Village they run before the
-  upscale. Write own versions only where they turn out broken.
-- Ultrawide / 16:10: RE2 inventory background not reaching the edges, RE Village menu mouse offset
-  (`src/mods/Graphics.cpp`: `do_ultrawide_fix`, `fix_ui_element`).
-- RE4 boot delay with many saves: analysis in `notes/re4boot/`. Plan: cache the modular exponentiation
-  (`143b167d0`, pattern in the notes) after measuring that it dominates. Never touch the save files.
-- RE4 pop-in and shadow flicker: analysis in `notes/re4pop/`. Plan: keep streaming texture expiration off
-  (`StreamingManager.setExpirationEnable(false)` every frame), then test the shadow candidates one at a time.
-- Final pass over all five games, HUD checks, credits for JoHien in the menu's About text, install notes.
+## Open
+- RE4 objects popping in and out: NOT fixed, on the owner's decision. Cause: the engine's CS_InstancingCompaction
+  compute shader races on newer NVIDIA drivers under Proton (vkd3d-proton issue 3287, fixed there 2026-11-20,
+  commit 3f8006a). Proton builds from late November 2026 carry it; proton-cachyos 11.0-20261015 does not.
+  An in-mod workaround through VKD3D_SHADER_QUIRKS was written and removed again on request (git history:
+  `b5b262e6`, removed in `f3614734`); it was never confirmed by eye.
+- RE4 shadow flicker about 10 m away: never isolated.
+- No replacement depth of field / motion blur was written: the games' own were not found broken. In RE Village
+  they run before the upscale.
+- The HUD with Frame Generation was only checked with the REFramework menu over a moving scene (RE2), not with
+  a game HUD element.
+- RE7: features and the ultrawide fix need a look in a calm scene.
+- Credit for JoHien's scripts is in CLAUDE.md only, not in the menu.
 
 ## Testing
-- `dev/ptdlss/test/re2_ingame.sh`, `re8_ingame.sh`: deploy, start, continue the last save. They close every other
-  game first. Close the game when a test is done: `scripts/game.sh stop <game>`.
-- Options while the game runs: write `key=value` lines to `<game>/reframework/ptdlss_cmd.txt`.
-- `dev/ptdlss/lua/`: dump scripts, run with `PathTracingDLSS_RunLua=<file>` after copying into `<game>/reframework/`.
+- `dev/ptdlss/test/<game>_ingame.sh`: deploy, start, continue the last save (they close every other game first).
+  `features.sh <game>` steps through every feature and leaves screenshots in `$PTDLSS_OUT`.
+- Options while the game runs: `key=value` lines in `<game>/reframework/ptdlss_cmd.txt`.
+  Dev extras: `PathTracingDLSS_RunLua=<file>`, `PathTracingDLSS_RecordFrames=<n>` (512x288 raw frames, see
+  `pops.py` and `flicker.py`), `PathTracingDLSS_DevGuideView=<1..16>`, `PathTracingDLSS_DevLogGui=true`.
 - After changing a shader: `scripts/compile-shaders.sh`.
+- Always close the game afterwards: `scripts/game.sh stop <game>`.
+
+## RE7 texture pack
+`dev/re7-texture-pack/convert.py` rebuilds a pack with old texture headers (version 10) for the current game
+(version 35, streaming pairs). `test_archives.py` lets the game load a loose-file mod for a test without a mod
+manager, using copy-on-write copies of the archives.
