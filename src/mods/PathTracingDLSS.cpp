@@ -173,6 +173,7 @@ void PathTracingDLSS::on_draw_ui() {
             }
         }
 
+        ImGui::TextDisabled("Engine settings found with the help of JoHien's Graphics Enhancement scripts.");
         ImGui::TreePop();
     }
 

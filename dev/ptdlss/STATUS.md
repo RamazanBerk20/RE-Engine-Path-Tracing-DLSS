@@ -13,6 +13,9 @@
 - RE4 boot: save decryption 20 s -> 0.5 s with 14 saves, output verified identical (`ptdlss/Re4SaveScan.cpp`).
 - Ultrawide fix at 16:10: RE2 inventory backdrop fills the screen, RE Village menu cursor matches the pointer;
   RE3 and RE4 looked right as they were.
+- Game HUD under Frame Generation 2x while aiming and panning the camera (`test/hud_fg.sh`): RE2's ammo counter
+  and RE4's weapon ring are sharp and in place in every screenshot (`re2_hud_ammo.png`, `re4_hud_strip.png`).
+- JoHien's credit is in the menu, under Game Effects.
 
 ## Open
 - RE4 objects popping in and out: NOT fixed, on the owner's decision. Cause: the engine's CS_InstancingCompaction
@@ -23,10 +26,8 @@
 - RE4 shadow flicker about 10 m away: never isolated.
 - No replacement depth of field / motion blur was written: the games' own were not found broken. In RE Village
   they run before the upscale.
-- The HUD with Frame Generation was only checked with the REFramework menu over a moving scene (RE2), not with
-  a game HUD element.
+- RE Village: the game's HUD under Frame Generation was not looked at (the save is in the opening house, no HUD).
 - RE7: features and the ultrawide fix need a look in a calm scene.
-- Credit for JoHien's scripts is in CLAUDE.md only, not in the menu.
 
 ## Testing
 - `dev/ptdlss/test/<game>_ingame.sh`: deploy, start, continue the last save (they close every other game first).
