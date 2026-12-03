@@ -520,6 +520,29 @@ bool Graphics::on_pre_gui_draw_element(REComponent* gui_element, void* primitive
 
             break;
 
+        case "GUIMouseCursor"_fnv: // RE Village menu cursor
+            // The game places its cursor as if the screen were 16:9 at the window's height, and draws it in a
+            // canvas scaled to the window's width. On a screen taller than 16:9 the cursor then sits at a
+            // fraction of the pointer's position (90% at 16:10), above and left of what the pointer selects.
+            if (sdk::GameIdentity::get().is_re8() && m_backbuffer_size.has_value()) {
+                const auto gui = game_object->get_transform()->find<REComponent*>("via.gui.GUI");
+                const auto context = sdk::get_thread_context();
+                const auto view = gui != nullptr ? sdk::call_object_func_easy<::REManagedObject*>((::REManagedObject*)gui, "get_View") : nullptr;
+                const auto panel = view != nullptr ? sdk::call_object_func_easy<::REManagedObject*>(view, "get_Child") : nullptr;
+
+                if (panel != nullptr) {
+                    const auto width = (float)(*m_backbuffer_size)[0];
+                    const auto height = (float)(*m_backbuffer_size)[1];
+                    const auto shortfall = height / (1080.0f * (std::min)(width / 1920.0f, height / 1080.0f));
+                    // Measured: the cursor's position moves with the square of the panel's scale.
+                    const auto scale = std::sqrt(shortfall);
+                    Vector4f size{scale, scale, 1.0f, 0.0f};
+                    sdk::call_object_func<void*>(panel, "set_Scale", context, panel, &size);
+                }
+            }
+
+            break;
+
         case "Gui_ui0211"_fnv: // Kunitsu-Gami
             if (letter_box_behavior_t != nullptr) {
                 auto letter_box_behavior = game_object->get_transform()->find<REComponent*>(letter_box_behavior_retype);
