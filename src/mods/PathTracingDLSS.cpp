@@ -173,6 +173,14 @@ void PathTracingDLSS::on_draw_ui() {
             }
         }
 
+        if (m_game_settings.has_full_detail_models()) {
+            m_full_detail_models->draw("Always use full-detail models");
+
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Models no longer switch between detail levels as you move (pop-in). Costs performance in large areas.");
+            }
+        }
+
         ImGui::TreePop();
     }
 
@@ -328,9 +336,7 @@ std::optional<sl::Constants> PathTracingDLSS::make_constants(sdk::renderer::laye
 bool PathTracingDLSS::on_pre_overlay_layer_draw(sdk::renderer::layer::Overlay* layer, void* render_context) {
     const auto scene = (sdk::renderer::layer::Scene*)layer->get_parent();
 
-    // The scene is finished and the GUI not drawn yet: the moment to hand Frame Generation this frame's depth
-    // and motion vectors.
-    if (!m_frame_generation_active || scene == nullptr || scene->get_camera() != sdk::get_primary_camera()) {
+    if (scene == nullptr || scene->get_camera() != sdk::get_primary_camera()) {
         return true;
     }
 
@@ -338,6 +344,27 @@ bool PathTracingDLSS::on_pre_overlay_layer_draw(sdk::renderer::layer::Overlay* l
         const auto container = texture != nullptr ? texture->get_d3d12_resource_container() : nullptr;
         return container != nullptr ? container->get_native_resource() : nullptr;
     };
+
+#ifdef DEVELOPER
+    if (m_frame_recorder.is_active()) {
+        const auto state = scene->get_target_state("PostMainTarget");
+        const auto view = state != nullptr ? state->get_rtv(0) : nullptr;
+        const auto image = view != nullptr ? view->get_texture_d3d12().get() : nullptr;
+        const auto placeholder = image != nullptr ? get_placeholder(10, image) : nullptr;
+
+        if (native(image) != nullptr && native(placeholder) != nullptr) {
+            ((sdk::renderer::RenderContext*)render_context)->copy_texture(placeholder, image);
+            ptdlss::CmdListHook::push({m_frame_index, native(placeholder), native(image),
+                [this, frame = native(image)](ID3D12GraphicsCommandList* list) { m_frame_recorder.capture(list, frame); }});
+        }
+    }
+#endif
+
+    // The scene is finished and the GUI not drawn yet: the moment to hand Frame Generation this frame's depth
+    // and motion vectors.
+    if (!m_frame_generation_active) {
+        return true;
+    }
 
     const auto context = (sdk::renderer::RenderContext*)render_context;
     const auto depth = scene->get_depth_stencil();
@@ -403,6 +430,31 @@ bool PathTracingDLSS::on_pre_overlay_layer_draw(sdk::renderer::layer::Overlay* l
     ptdlss::CmdListHook::push({m_frame_index, native(display_placeholder), frame.hudless});
     context->copy_texture(motion_placeholder, motion);
     ptdlss::CmdListHook::push({m_frame_index, native(motion_placeholder), frame.motion, [this, frame](ID3D12GraphicsCommandList* list) { m_frame_gen_inputs.capture(list, frame); }});
+    return true;
+}
+
+bool PathTracingDLSS::on_pre_gui_draw_element(REComponent* gui_element, void* primitive_context) {
+#ifdef DEVELOPER
+    // Dev: every GUI element that gets drawn, once, with how its view adapts to the screen's aspect ratio.
+    if (m_dev_log_gui->value() && gui_element != nullptr) {
+        static std::unordered_set<std::string> seen{};
+        const auto object = gui_element->get_game_object();
+
+        if (object != nullptr && seen.insert(std::string{object->get_name()}).second) {
+            const auto view = sdk::call_object_func_easy<REManagedObject*>(gui_element, "get_View");
+            std::string description{"no view"};
+
+            if (view != nullptr) {
+                description = std::format("view type {} adjust {} scale {} anchor {}", sdk::call_object_func_easy<int32_t>(view, "get_ViewType"),
+                    sdk::call_object_func_easy<bool>(view, "get_ResolutionAdjust"), sdk::call_object_func_easy<int32_t>(view, "get_ResAdjustScale"),
+                    sdk::call_object_func_easy<int32_t>(view, "get_ResAdjustAnchor"));
+            }
+
+            spdlog::info("[gui] {}: {}", object->get_name(), description);
+        }
+    }
+#endif
+
     return true;
 }
 
@@ -567,6 +619,7 @@ void PathTracingDLSS::update_game_settings() {
         request.effects[i] = (ptdlss::GameSettings::Choice)m_effects[i]->value();
     }
 
+    request.full_detail_models = m_full_detail_models->value();
     m_game_settings.update(request);
 }
 
@@ -794,6 +847,10 @@ void PathTracingDLSS::poll_command_file() {
     }
 
     // A Lua file next to the command file, for poking at the engine while the game runs.
+    if (const auto frames = commands.get("PathTracingDLSS_RecordFrames"); frames.has_value()) {
+        m_frame_recorder.start((uint32_t)std::clamp(std::atoi(frames->c_str()), 1, 6000), REFramework::get_persistent_dir("reframework") / "frames.raw");
+    }
+
     if (const auto script = commands.get("PathTracingDLSS_RunLua"); script.has_value()) {
         ScriptRunner::get()->with_main_state([&](auto& state) {
             if (state != nullptr) {

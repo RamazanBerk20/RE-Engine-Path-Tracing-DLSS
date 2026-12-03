@@ -1,0 +1,5 @@
+local t = sdk.find_type_definition("via.render.Renderer")
+local r = sdk.get_native_singleton("via.render.Renderer")
+local before = sdk.call_native_func(r, t, "get_DisableLod")
+sdk.call_native_func(r, t, "set_DisableLod", true)
+log.info("[lodoff] DisableLod was " .. tostring(before) .. ", now " .. tostring(sdk.call_native_func(r, t, "get_DisableLod")))

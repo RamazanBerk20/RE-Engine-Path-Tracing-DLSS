@@ -81,6 +81,35 @@ void emit_extension_hook(sdk::renderer::RenderContext* context, ExtensionType ty
     g_emit_extension_hook->get_original<decltype(emit_extension_hook)>()(context, type, engine);
 }
 
+// Offsets into via::render::layer::Scene of this engine build (RE2, RE3, RE7).
+constexpr size_t USE_DLSS = 0x468;
+constexpr size_t DLSS_BEFORE_POST_EFFECTS = 0x469;
+constexpr size_t HDR_IMAGES = 0x298; // the two images the post effect chain ping-pongs between
+
+std::unique_ptr<FunctionHook> g_upscale_hook{};
+
+// via::render::layer::Scene: the step at the end of the post effect chain that brings the image to display size.
+//
+// With the DLSS stage in front of the post effects there is nothing left to scale, and the engine only copies
+// the finished image to the display target. It always takes the first of the two ping-pong images for that,
+// whichever one the chain ended on: after an odd number of passes that is the image from before tone
+// mapping, far too bright and without vignette. (The path never shipped on PC.) Handing it the right image
+// for the duration of the call fixes that.
+bool upscale_hook(sdk::renderer::layer::Scene* scene, sdk::renderer::RenderContext* context, bool before_tone_mapping, uint32_t hdr_index) {
+    const auto original = g_upscale_hook->get_original<decltype(upscale_hook)>();
+    const auto flag = [&](size_t offset) { return *(uint8_t*)((uintptr_t)scene + offset) != 0; };
+
+    if ((hdr_index & 1) == 0 || !flag(USE_DLSS) || !flag(DLSS_BEFORE_POST_EFFECTS)) {
+        return original(scene, context, before_tone_mapping, hdr_index);
+    }
+
+    const auto images = (void**)((uintptr_t)scene + HDR_IMAGES);
+    std::swap(images[0], images[1]);
+    const auto result = original(scene, context, before_tone_mapping, hdr_index);
+    std::swap(images[0], images[1]);
+    return result;
+}
+
 class NativeStage : public Stage {
 public:
     void update(bool enabled, float scale) override {
@@ -137,6 +166,13 @@ std::unique_ptr<Stage> create_native_stage(OnEvaluate on_evaluate) {
     if (!g_emit_extension_hook->create() || !g_set_dlss_hook->create()) {
         spdlog::error("[Stage] Failed to hook the engine's DLSS stage");
         return nullptr;
+    }
+
+    // push rbp/rsi/rdi/r12/r13/r15 ... cmp byte [rcx+468h], 0 ; movzx esi, r8b ; mov r15d, r9d
+    if (const auto upscale = find_function("Scene::upscale",
+            "40 55 56 57 41 54 41 55 41 57 48 8D AC 24 ? ? ? ? 48 81 EC ? ? 00 00 0F 29 BC 24 ? ? 00 00 48 8B 05 ? ? ? ? 48 33 C4 48 89 45 ? 80 B9 ? ? 00 00 00 41 0F B6 F0 45 8B F9", true)) {
+        g_upscale_hook = std::make_unique<FunctionHook>(*upscale, &upscale_hook);
+        g_upscale_hook->create();
     }
 
     return std::make_unique<NativeStage>();

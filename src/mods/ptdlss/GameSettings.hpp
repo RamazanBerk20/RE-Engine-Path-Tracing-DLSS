@@ -21,6 +21,9 @@ public:
         // Also switch off the game's own anti-aliasing and upscaler (not where the stage builds on them).
         bool replace_antialiasing{};
         std::array<Choice, (size_t)Effect::Count> effects{};
+        // Every model is drawn in its most detailed version at any distance, so nothing switches models
+        // ("pops") as the camera moves.
+        bool full_detail_models{};
     };
 
     // Once per frame on the game's main thread.
@@ -28,6 +31,7 @@ public:
 
     // False when this game has no such option.
     bool has(Effect effect) const { return m_available[(size_t)effect]; }
+    bool has_full_detail_models() const { return m_has_full_detail; }
 
 private:
     static constexpr size_t OPTIONS = (size_t)Effect::Count + 3;
@@ -36,5 +40,7 @@ private:
 
     std::array<std::optional<int32_t>, OPTIONS> m_game_values{}; // what the game had before the mod took an option over
     std::array<bool, (size_t)Effect::Count> m_available{};
+    bool m_has_full_detail{};
+    bool m_forced_full_detail{}; // the mod switched the engine's level of detail off and has to switch it back
 };
 } // namespace ptdlss

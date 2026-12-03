@@ -7,6 +7,7 @@
 
 #include "Mod.hpp"
 #include "ptdlss/FrameGenInputs.hpp"
+#include "ptdlss/FrameRecorder.hpp"
 #include "ptdlss/GameSettings.hpp"
 #include "ptdlss/PathTracing.hpp"
 #include "ptdlss/Stage.hpp"
@@ -28,6 +29,7 @@ public:
     void on_scene_layer_update(sdk::renderer::layer::Scene* scene, void* render_context) override;
     bool on_pre_post_effect_layer_draw(sdk::renderer::layer::PostEffect* layer, void* render_context) override;
     bool on_pre_overlay_layer_draw(sdk::renderer::layer::Overlay* layer, void* render_context) override;
+    bool on_pre_gui_draw_element(REComponent* gui_element, void* primitive_context) override;
 
 private:
     enum class Quality : int32_t { Auto, DLAA, Quality, Balanced, Performance, UltraPerformance };
@@ -74,12 +76,13 @@ private:
     ptdlss::Upscaler m_upscaler{};
     ptdlss::PathTracing m_path_tracing{};
     ptdlss::GameSettings m_game_settings{};
+    ptdlss::FrameRecorder m_frame_recorder{}; // dev
 
     struct Placeholder {
         sdk::renderer::Texture* texture{};
         uint32_t format{};
     };
-    std::array<Placeholder, 10> m_placeholders{};
+    std::array<Placeholder, 11> m_placeholders{};
     ptdlss::FrameGenInputs m_frame_gen_inputs{};
     bool m_frame_generation_active{};
     std::chrono::steady_clock::time_point m_last_frame_time{};
@@ -117,6 +120,8 @@ private:
         ModCombo::create(generate_name("ChromaticAberration"), EFFECT_CHOICES, 0),
     };
 
+    const ModToggle::Ptr m_full_detail_models{ModToggle::create(generate_name("FullDetailModels"), false)};
+
     const ModCombo::Ptr m_reflex{ModCombo::create(generate_name("Reflex"), {"Off", "On", "On + Boost"}, 1)};
     const ModToggle::Ptr m_fg_enabled{ModToggle::create(generate_name("FrameGeneration"), false)};
     // Index 0 lets the driver choose the multiplier; the rest are 2x to 6x in order.
@@ -125,6 +130,7 @@ private:
     // Tuning values for bring-up, set through the command file.
     const ModToggle::Ptr m_dev_skip_evaluate{ModToggle::create(generate_name("DevSkipEvaluate"), false)};
     const ModToggle::Ptr m_dev_open_menu{ModToggle::create(generate_name("DevOpenMenu"), false)};
+    const ModToggle::Ptr m_dev_log_gui{ModToggle::create(generate_name("DevLogGui"), false)};
     const ModToggle::Ptr m_dev_no_exposure{ModToggle::create(generate_name("DevNoExposure"), false)};
     const ModToggle::Ptr m_dev_log_motion{ModToggle::create(generate_name("DevLogMotion"), false)};
     const ModSlider::Ptr m_dev_motion_scale_x{ModSlider::create(generate_name("DevMotionScaleX"), -4.0f, 4.0f, 1.0f)};
@@ -152,6 +158,7 @@ private:
         *m_effects[4],
         *m_effects[5],
         *m_effects[6],
+        *m_full_detail_models,
         *m_reflex,
         *m_fg_enabled,
         *m_fg_multiplier,
@@ -160,6 +167,7 @@ private:
     ValueList m_dev_options{
         *m_dev_skip_evaluate,
         *m_dev_open_menu,
+        *m_dev_log_gui,
         *m_dev_no_exposure,
         *m_dev_log_motion,
         *m_dev_motion_scale_x,

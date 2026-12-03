@@ -155,3 +155,144 @@ VAs: re2 0x142854200, re3 0x142ca8080, re7 0x142cf7910, re8 0x1449aaa40. The con
   are in the same position).
 - Whether `get_target_state("PostMainTarget")` returns the target whose UAV is scene+0x168 in these builds.
 - Behaviour at runtime (no game was started).
+
+# Dormant DLSS stage: why the scaled path loses exposure and vignette (RE2 walk-through)
+
+Static analysis, 2026-12-03, same tools. RE2 VAs. [read] / [inferred] as above.
+
+## Short answer
+
+The exposure/tone-mapping/kerare pass is **not skipped**. It runs, but its result is thrown away. With
+scene+0x468 set and render size != display size, the post chain's final image ends up in the HDR pair at
+`[hdrIndex]`. `Upscale` (0x14285b710, called after the post chain) then copies the **fixed** element 0 of the
+pair (`scene+0x298`) to the display-size PostMain texture (`scene+0x140`) and ignores hdrIndex. When the post chain
+made an odd number of ping-pong flips (the tone mapping draw is one flip), element 0 still holds the pass input,
+i.e. the DLSS output before exposure, tone curve and vignette.
+
+The in-place case works because at scale 1.0 `Upscale` returns false before it reaches the DLSS branch. The
+PostEffect layer then does its own copy-back of `[hdrIndex]` into element 0 (re2 0x14287a9fa / 0x14287aa1b).
+
+## Correction to the FSR section above
+
+0x1429fd550 is the **LDRPostProcess** draw, not the ToneMapping draw. The component types were resolved from
+their reflection registration blocks:
+- `_DAT_1495d98c0` = via.render.ToneMapping
+- `_DAT_1495d9940` = via.render.LDRPostProcess
+- `_DAT_1495d98d8` = via.render.DepthOfField
+
+## 1. The pass that applies exposure and kerare [read unless marked]
+
+The ToneMapping component (TM) keeps its implementation at `component+0x30` ("impl" below).
+
+**Property → impl field** (getters and setters found from the TM property registration, block 0x1439f4e66–0x143a0b813):
+
+| Property | impl field | Notes |
+|---|---|---|
+| EV | +0x180 | stored as `pow(2, -EV)` (setter 0x1429e3fa0: `powf(2.0, -EV)`) |
+| TonemapRange | +0x184 | |
+| PreTonemapRange | +0x18C | |
+| AutoExposure (enum) | +0x210 | `UseAutoExposure` = (+0x210 == 0) (getter 0x1429e2400) |
+| ReferenceLuminance | +0x214 | |
+| AutoExposureMaxEV / AutoExposureMinEV | +0x1D4 / +0x1D8 | |
+| MaxWhitePoint / MinWhitePoint | +0x1CC / +0x1D0 | |
+| Contrast, LinearSectionBegin, LinearSectionLength | +0x1E4, +0x1E8, +0x1EC | |
+| SDRToe / HDRToe | +0x1F0 / +0x1F4 | |
+| KerareBeginAngle | +0x1F8 | setter 0x1429e41a0 also stores `cos(angle * (1/180) * pi)` at +0x204 |
+| KerareEndAngle | +0x1FC | setter 0x1429e41f0 also stores `cos(angle * pi/180)` at +0x208 |
+| VignettingBrightness | +0x200 | setter 0x1429e4680 |
+| Vignetting (mode) | +0x20C | |
+| TemporalAA (mode) | +0x21C | |
+
+The angle and brightness setters set the dirty flag impl+0x160.
+
+**PostEffect layer function** (0x142879b10), in order:
+1. Early resolve 0x14285d3d0 (call 0x142879cae). With +0x468 and +0x469 set it calls the DLSS stage 0x142855a20,
+   which writes `scene+0x298` (HDR pair element 0) (0x14285d428 / 0x14285d43b).
+2. TM pre-pass `0x1429e2800 -> 0x1429e28b0(impl, ctx, &hdrIndex)`, CPU constants and the auto exposure:
+   - Per-frame cbuffer at `[0x149178c48]+0xe58`: `[0..1] = impl+0x180, +0x184`; `[2..3]` = impl+0x188 / max;
+     `[4]` = impl+0x190 (1 when auto exposure is off); `[6]` = blend; `[8]` = impl+0x1A0.
+   - "TonemapParam" cbuffer `impl+0xB8`: Contrast, LinearSection, Toe and derived curve terms (in 0x1429e28b0).
+   - Auto exposure cbuffer `impl+0xB0` (only when +0x210 == 0): `[0] = 1/whitePt`, `[1] = log(2)*k / log(...)`,
+     `[2] = whitePt`, `[3]`, `[4..6] = impl+0x22C, +0x230, +0x228`, `[8..9] = min/max EV`.
+   - "CameraKerare" cbuffer `impl+0xA8` (only when impl+0x160 is set; see 3).
+   - Histogram / auto exposure compute in 0x1429e34d0: buffers "MultiZoneMetering", "HistogramUav/Srv" (impl+0x30/0x28),
+     "WhitePtUav" (impl+0x40), cbuffer "HitogramAdjustment" (impl+0xB0); pipelines impl+0xF0/0xF8, then 0x100/0x108.
+   - TAA is skipped because `setDLSS` (0x14285e4f0) forces TM.TemporalAA = 5 (old value saved at scene+0x474),
+     and mode 5 gives `cStack_188 = 0` at 0x1429e28b0.
+3. The draw that applies exposure, tone curve and vignette:
+   - **ToneMapping draw** 0x1429e2450 → 0x1429e24d0(impl, ctx, &hdrIndex, rect), when LDRPostProcess is not active.
+     It binds "HDRImage" = `scene+0x2C8[idx]`, flips `idx = (idx-1)&1`, renders to `scene+0xD0[idx]`.
+     It binds "CameraKerare" = impl+0xA8, "HDRMapping" = `[0x149178cb0]+0x10`, "TonemapParam" = impl+0xB8.
+   - Pipeline by vignette mode: modes 0/1 use impl+0x118 / 0x138 ("PostTonemapC4L…", C4L presumably cos^4 law
+     [inferred]); mode 2 uses impl+0x110 / 0x130 ("PostTonemap…"). Pipeline names were read from 0x1429e46e0.
+   - **LDRPostProcess draw** 0x1429fd550, when LDRPostProcess is active: binds the same three TM resources through
+     0x1429e43a0, uses "LDRPostProcessWithTonemap[C4L][3Section][_HDRDisplay]" (pipeline selected by the vignette
+     mode via 0x1429e23c0), reads `scene+0x2C8[idx]`, flips idx, writes `scene+0xD0[idx]`.
+4. Further LDR components (Bleeding, Echo, RetroFilm, …) may flip idx again [inferred from their position in the
+   caller; their draw functions were not read].
+5. Call C: `Upscale(scene, ctx, 0, idx)` at 0x14287a9c8.
+
+## 2. Why the result is lost when scaled, and the fix
+
+`Upscale` 0x14285b710 [read]:
+- 0x14285b776–0x14285b7cb: scale == 1.0 (and no checkerboard) → `xor al, al`, return **false** before any DLSS code.
+  This is the in-place case. The caller's false branch copies `[idx]` back into element 0 (`[rsi+0xd0]`,
+  `[rsi+0x2d0]`), so the post-chain result survives.
+- 0x14285b8a5 `cmp byte [r13+0x468], 0` → DLSS branch, reached only when the scale != 1.0:
+  - +0x469 set: 0x14285b8ff `mov r8, [r13+0x298]`, 0x14285b906 `mov rdx, [r13+0x140]`, `call 0x142a33e60`
+    (copy, destination = rdx, source = r8 [inferred from the other calls of 0x142a33e60, e.g. "history =
+    current" at the end of 0x1429e28b0]), then `mov al, 1`. **hdrIndex (r15d) is not used.**
+  - +0x469 clear: `call 0x142855a20`, the DLSS stage itself, with color = `scene+0x218` (render-size scene color)
+    and output = `scene+0x140`. The post chain's result is not used at all. This explains why +0x469 = 0 behaves
+    the same.
+- Upscale returns true, so the caller skips its copy-back (`if (!Upscale(...) && idx != 0)`, 0x14287a9c8 ff.).
+- `scene+0x140` is a display-size R11G11B10_FLOAT texture (format 0x1A) created at 0x14285aa7b–0x14285ab35.
+  Its views are 0x150, 0x160, and 0x168 (= PostMainUAV) [read]. [inferred] It is the PostMain texture that the GUI
+  layer draws onto.
+- 0x142a33e60 stores the two texture pointers into the recorded copy command at record time (`cmd+0x10 = r8`,
+  `cmd+0x18 = rdx`) [read].
+
+There is no scene flag that makes the engine copy `[idx]`; the code has no such branch [read].
+
+**Fix (what to set from outside)** [inferred]: hook `Upscale` (pattern from the FSR section above). When
+`scene[0x468] && scene[0x469] && (hdrIndex & 1)`, swap the qwords at `scene+0x298` and `scene+0x2A0` before calling
+the original, and swap them back right after. In that branch the only thing using 0x298 is the copy, whose command
+captures the pointer at record time. The DLSS stage call is unaffected (it ran earlier, in 0x14285d3d0).
+
+Alternatives:
+- Record the same copy yourself from `scene+0x298 + (hdrIndex&1)*8` to `scene+0x140` and return true.
+- Return false and let the caller copy back. This would leave PostMain unfilled [inferred], so it is not recommended.
+
+Keep +0x469 = 1. With 0 the post chain is bypassed by design of that path.
+
+## 3. If you still want to reproduce it in a shader
+
+The per-pixel formulas are in the shader binaries (pak), not in the exe; this analysis cannot give them. CPU side [read]:
+- **Exposure:** impl+0x180 = `pow(2, -EV)` → cbuffer `[0x149178c48]+0xe58` element 0. With auto exposure (+0x210 == 0)
+  the GPU-side histogram result (impl+0x40 "WhitePtUav") is combined in the shader. The DLSSExposureTranslate value
+  (`scene+0x460` UAV / `scene+0x458`) is derived from the same data. [inferred] The leftover ~1.6x is the tone curve
+  (TonemapParam: Contrast/LinearSection/Toe/WhitePoint) and TonemapRange, not exposure.
+- **Kerare** (CameraKerare cbuffer, filled in 0x1429e28b0 when impl+0x160 is dirty):
+  - `cb[0] = (Vignetting == 1) ? 1 / (cos(End°) - cos(Begin°)) : 0`
+  - `cb[1] = (Vignetting == 1) ? -cos(Begin°) / (cos(End°) - cos(Begin°)) : 0`
+  - `cb[2] = VignettingBrightness`
+  - [inferred] The shader computes `t = saturate(cosθ * cb[0] + cb[1])`, θ being the per-pixel angle to the view
+    axis (from the projection/FOV), and blends toward VignettingBrightness, with an extra cos^4 term in the "C4L"
+    pipelines. Not verified.
+
+## 4. What else the scaled path loses
+
+Everything after the last write into element 0 of the HDR pair. Usually that is the final ToneMapping or
+LDRPostProcess pass (tone curve, exposure, vignette, LUT/color correction) and any LDR effect after it.
+- [inferred] The loss depends on flip parity: with an even number of flips after the DLSS output the image would be
+  correct, so toggling LDR effects can change the symptom.
+- Effects drawn into PostMain or later (GUI) are not affected.
+
+## RE3 / RE7
+
+Same code [read]:
+- `Upscale` and the PostEffect caller are instruction-identical (see above). The DLSS copy is at re3 0x142caf77f /
+  0x142caf786 and re7 0x142cff00f / 0x142cff016 (`[r13+0x298]`, `[r13+0x140]`).
+- `setDLSS` matches the same 64-byte pattern: re3 0x142cb2370, re7 0x142d01c00.
+- The KerareBeginAngle setter (same bytes, field +0x1F8/+0x204): re3 0x142e37e50, re7 0x142e87a40.
+- The TM draw functions were not compared byte by byte in RE3/RE7.

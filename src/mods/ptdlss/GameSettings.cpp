@@ -100,6 +100,23 @@ void GameSettings::update(const Request& request) {
         apply(i, choice == Choice::Game ? std::nullopt : std::optional{choice == Choice::On ? g_options[i].on : g_options[i].off});
     }
 
+    // The level of detail switch lives on the renderer itself, not in the render config.
+    static const auto renderer_t = sdk::find_type_definition("via.render.Renderer");
+    static const auto get_disable_lod = renderer_t != nullptr ? renderer_t->get_method("get_DisableLod") : nullptr;
+    static const auto set_disable_lod = renderer_t != nullptr ? renderer_t->get_method("set_DisableLod") : nullptr;
+    const auto renderer = sdk::get_native_singleton("via.render.Renderer");
+    m_has_full_detail = get_disable_lod != nullptr && set_disable_lod != nullptr && renderer != nullptr;
+
+    if (m_has_full_detail && (request.full_detail_models || m_forced_full_detail)) {
+        const auto context = sdk::get_thread_context();
+
+        if (get_disable_lod->call<bool>(context, renderer) != request.full_detail_models) {
+            set_disable_lod->call<void*>(context, renderer, request.full_detail_models);
+        }
+
+        m_forced_full_detail = request.full_detail_models;
+    }
+
     apply(RENDERING_METHOD, request.upscaling ? std::optional{g_options[RENDERING_METHOD].off} : std::nullopt);
 
     for (const auto index : {ANTI_ALIASING, UPSCALE_TYPE}) {
