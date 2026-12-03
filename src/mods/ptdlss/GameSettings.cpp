@@ -102,36 +102,6 @@ void GameSettings::update(const Request& request) {
         apply(i, choice == Choice::Game ? std::nullopt : std::optional{choice == Choice::On ? g_options[i].on : g_options[i].off});
     }
 
-    // These two switches belong to engine singletons, not to the render config. Their methods find the
-    // singleton themselves and take no object.
-    static const auto renderer_t = sdk::find_type_definition("via.render.Renderer");
-    static const auto get_disable_lod = renderer_t != nullptr ? renderer_t->get_method("get_DisableLod") : nullptr;
-    static const auto set_disable_lod = renderer_t != nullptr ? renderer_t->get_method("set_DisableLod") : nullptr;
-    static const auto mesh_renderer_t = sdk::find_type_definition("via.render.MeshRenderer");
-    static const auto get_instancing = mesh_renderer_t != nullptr ? mesh_renderer_t->get_method("get_UseInstancingDraw") : nullptr;
-    static const auto set_instancing = mesh_renderer_t != nullptr ? mesh_renderer_t->get_method("set_UseInstancingDraw") : nullptr;
-    const auto context = sdk::get_thread_context();
-
-    m_has_full_detail = get_disable_lod != nullptr && set_disable_lod != nullptr;
-    m_has_instanced_draw = get_instancing != nullptr && set_instancing != nullptr;
-
-    if (m_has_full_detail && (request.full_detail_models || m_forced_full_detail)) {
-        if (get_disable_lod->call<bool>(context) != request.full_detail_models) {
-            set_disable_lod->call<void*>(context, request.full_detail_models);
-        }
-
-        m_forced_full_detail = request.full_detail_models;
-    }
-
-    if (m_has_instanced_draw && (request.no_instanced_draw || m_forced_no_instancing)) {
-        if (get_instancing->call<bool>(context) == request.no_instanced_draw) {
-            set_instancing->call<void*>(context, !request.no_instanced_draw);
-            spdlog::info("[GameSettings] Instanced drawing {}", get_instancing->call<bool>(context) ? "on" : "off");
-        }
-
-        m_forced_no_instancing = request.no_instanced_draw;
-    }
-
     apply(RENDERING_METHOD, request.upscaling ? std::optional{g_options[RENDERING_METHOD].off} : std::nullopt);
 
     for (const auto index : {ANTI_ALIASING, UPSCALE_TYPE}) {

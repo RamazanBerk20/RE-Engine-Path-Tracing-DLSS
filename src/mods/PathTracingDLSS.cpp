@@ -173,22 +173,6 @@ void PathTracingDLSS::on_draw_ui() {
             }
         }
 
-        if (m_game_settings.has_instanced_draw()) {
-            m_no_instanced_draw->draw("Fix objects popping in and out (NVIDIA on Linux)");
-
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Draws objects without the engine's GPU instancing, whose shader drops objects for a frame on newer NVIDIA drivers under Proton.\nNot needed with Proton builds from late November 2026 on. Costs some performance.");
-            }
-        }
-
-        if (m_game_settings.has_full_detail_models()) {
-            m_full_detail_models->draw("Always use full-detail models");
-
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Models no longer switch between detail levels as you move (pop-in). Costs performance in large areas.");
-            }
-        }
-
         ImGui::TreePop();
     }
 
@@ -627,8 +611,6 @@ void PathTracingDLSS::update_game_settings() {
         request.effects[i] = (ptdlss::GameSettings::Choice)m_effects[i]->value();
     }
 
-    request.full_detail_models = m_full_detail_models->value();
-    request.no_instanced_draw = m_no_instanced_draw->value();
     m_game_settings.update(request);
 }
 
