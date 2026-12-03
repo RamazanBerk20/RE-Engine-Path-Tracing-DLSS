@@ -497,6 +497,29 @@ bool Graphics::on_pre_gui_draw_element(REComponent* gui_element, void* primitive
             game_object->set_shouldDraw(false);
             return false;
         
+        case "GuiBack"_fnv: // RE2/RE3 inventory backdrop
+            // A world space panel that just covers a 16:9 view. With the wider field of view of this fix it stops
+            // short of the screen edges, so its content is enlarged about the centre of its canvas.
+            if (sdk::GameIdentity::get().is_re2() || sdk::GameIdentity::get().is_re3()) {
+                const auto gui = game_object->get_transform()->find<REComponent*>("via.gui.GUI");
+                const auto context = sdk::get_thread_context();
+                const auto view = gui != nullptr ? sdk::call_object_func_easy<::REManagedObject*>((::REManagedObject*)gui, "get_View") : nullptr;
+                const auto panel = view != nullptr ? sdk::call_object_func_easy<::REManagedObject*>(view, "get_Child") : nullptr;
+
+                if (panel != nullptr && m_backbuffer_size.has_value()) {
+                    // At 16:10 the panel is 8% short; other shapes lose what they are wider than 16:9.
+                    const auto aspect = (float)(*m_backbuffer_size)[0] / (float)(*m_backbuffer_size)[1];
+                    const auto scale = (std::max)(1.10f, aspect / (16.0f / 9.0f) * 1.03f);
+                    // The panel scales about its top left corner; its canvas is 1920x1080.
+                    Vector4f size{scale, scale, 1.0f, 0.0f};
+                    Vector4f position{(scale - 1.0f) * -960.0f, (scale - 1.0f) * -540.0f, 0.0f, 0.0f};
+                    sdk::call_object_func<void*>(panel, "set_Scale", context, panel, &size);
+                    sdk::call_object_func<void*>(panel, "set_Position", context, panel, &position);
+                }
+            }
+
+            break;
+
         case "Gui_ui0211"_fnv: // Kunitsu-Gami
             if (letter_box_behavior_t != nullptr) {
                 auto letter_box_behavior = game_object->get_transform()->find<REComponent*>(letter_box_behavior_retype);
