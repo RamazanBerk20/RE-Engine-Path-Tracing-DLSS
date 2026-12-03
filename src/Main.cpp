@@ -16,6 +16,7 @@ extern "C" {
 };
 
 #include "mods/IntegrityCheckBypass.hpp"
+#include "mods/ptdlss/Re4SaveScan.hpp"
 #include "mods/ptdlss/Streamline.hpp"
 #include "ExceptionHandler.hpp"
 #include "REFramework.hpp"
@@ -82,6 +83,8 @@ __declspec(dllexport) HRESULT WINAPI
 }
 
 void startup_thread(HMODULE reframework_module) {
+    ptdlss::install_re4_save_scan_cache();
+
     // We will set it once here, then do it continuously
     // every now and then because it gets replaced
     reframework::setup_exception_handler();

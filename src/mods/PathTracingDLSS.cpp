@@ -14,6 +14,7 @@
 #include "ptdlss/CmdListHook.hpp"
 #include "ScriptRunner.hpp"
 #include "PathTracingDLSS.hpp"
+#include "ptdlss/Re4SaveScan.hpp"
 
 std::shared_ptr<PathTracingDLSS>& PathTracingDLSS::get() {
     static auto instance = std::make_shared<PathTracingDLSS>();
@@ -421,6 +422,13 @@ void PathTracingDLSS::on_pre_application_entry(void* entry, const char* name, si
     case "BeginRendering"_fnv:
         ++m_frame_index;
         poll_command_file();
+
+        if (m_frame_index % 600 == 0) {
+            if (const auto report = ptdlss::take_re4_save_scan_report(); !report.empty()) {
+                spdlog::info("[SaveScan] {}", report);
+            }
+        }
+
         m_path_tracing.update({m_pt_enabled->value(), m_pt_samples->value(), m_pt_bounces->value()});
         update_upscaling();
         update_game_settings();
@@ -641,7 +649,7 @@ void PathTracingDLSS::on_stage_evaluate(sdk::renderer::RenderContext* context, s
     frame.color = resources[0];
     frame.depth = resources[1];
     frame.motion = resources[2];
-    frame.exposure = resources[3];
+    frame.exposure = m_dev_no_exposure->value() ? nullptr : resources[3];
     frame.output = resources[4];
     frame.render_width = inputs.width;
     frame.render_height = inputs.height;
@@ -659,6 +667,7 @@ void PathTracingDLSS::on_stage_evaluate(sdk::renderer::RenderContext* context, s
     }
 
     frame.sharpness = m_sr_sharpness->value();
+    frame.exposure_mode = in_place ? 0 : (int32_t)m_dev_exposure_mode->value();
 
     auto& options = frame.options;
     options.mode = mode;
@@ -720,8 +729,9 @@ void PathTracingDLSS::on_stage_evaluate(sdk::renderer::RenderContext* context, s
     }
 
     if (static uint32_t frames{}; frames++ % 240 < 4) {
-        spdlog::info("[PathTracingDLSS] frame {}: {}x{} -> {}x{} jitter ({}, {}) reset {} in place {}", frames, inputs.width, inputs.height,
-            output_desc->width, output_desc->height, constants->jitterOffset.x, constants->jitterOffset.y, inputs.reset, in_place);
+        spdlog::info("[PathTracingDLSS] frame {}: {}x{} (texture {}x{} format {}) -> {}x{} jitter ({}, {}) reset {} in place {} exposure {}", frames, inputs.width, inputs.height,
+            inputs.color->get_desc()->width, inputs.color->get_desc()->height, (uint32_t)inputs.color->get_desc()->format,
+            output_desc->width, output_desc->height, constants->jitterOffset.x, constants->jitterOffset.y, inputs.reset, in_place, inputs.exposure != nullptr);
     }
 #endif
 

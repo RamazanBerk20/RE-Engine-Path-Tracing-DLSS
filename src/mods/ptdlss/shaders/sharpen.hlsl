@@ -2,10 +2,12 @@
 // The filter is RCAS from AMD FidelityFX FSR 1 (MIT license, (c) 2021 Advanced Micro Devices, Inc.).
 
 Texture2D<float4> g_input : register(t0);
+Texture2D<float4> g_exposure : register(t1); // one texel
 RWTexture2D<float4> g_output : register(u0);
 
 cbuffer Constants : register(b0) {
-    float g_sharpness; // 0 = off, 1 = as sharp as RCAS goes
+    float g_sharpness;     // 0 = off, 1 = as sharp as RCAS goes
+    float g_exposure_mode; // 0 = leave brightness alone, 1 = multiply by the exposure, 2 = divide by it
 };
 
 // RCAS wants values between 0 and 1: a tone curve that can be undone exactly.
@@ -41,5 +43,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float lobe = max(-limit, min(max(lobe_rgb.r, max(lobe_rgb.g, lobe_rgb.b)), 0.0)) * g_sharpness;
 
     const float3 sharpened = (lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0);
-    g_output[position] = float4(to_scene(saturate(sharpened)), g_input[position].a);
+    const float exposure = g_exposure[int2(0, 0)].r;
+    const float gain = g_exposure_mode < 0.5 ? 1.0 : g_exposure_mode < 1.5 ? exposure : 1.0 / max(exposure, 1e-6);
+    g_output[position] = float4(to_scene(saturate(sharpened)) * gain, g_input[position].a);
 }
