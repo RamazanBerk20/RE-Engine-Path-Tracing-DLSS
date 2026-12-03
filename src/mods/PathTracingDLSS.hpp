@@ -120,6 +120,7 @@ private:
         ModCombo::create(generate_name("ChromaticAberration"), EFFECT_CHOICES, 0),
     };
 
+    const ModToggle::Ptr m_no_instanced_draw{ModToggle::create(generate_name("NoInstancedDraw"), false)};
     const ModToggle::Ptr m_full_detail_models{ModToggle::create(generate_name("FullDetailModels"), false)};
 
     const ModCombo::Ptr m_reflex{ModCombo::create(generate_name("Reflex"), {"Off", "On", "On + Boost"}, 1)};
@@ -159,6 +160,7 @@ private:
         *m_effects[5],
         *m_effects[6],
         *m_full_detail_models,
+        *m_no_instanced_draw,
         *m_reflex,
         *m_fg_enabled,
         *m_fg_multiplier,
