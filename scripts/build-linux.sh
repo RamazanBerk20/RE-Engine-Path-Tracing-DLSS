@@ -5,7 +5,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BUILD="$ROOT/build"
+# Release: BUILD_DIR="$ROOT/cmake-build-release" BUILD_TYPE=Release DEVELOPER_MODE=OFF scripts/build-linux.sh
+BUILD="${BUILD_DIR:-$ROOT/build}"
 TARGET="${1:-REFramework}"
 MSVC_ROOT="${MSVC_ROOT:-/opt/msvc}"
 BUILD_TYPE="${BUILD_TYPE:-RelWithDebInfo}"
@@ -52,6 +53,7 @@ if [ ! -f "$BUILD/build.ninja" ] || ! grep -qs "^CMAKE_CXX_COMPILER_LAUNCHER" "$
         -DCMAKE_TOOLCHAIN_FILE="$MSVC_ROOT/cmake/toolchain-x64.cmake" \
         -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
         -DDIRECTX_ARCH=x64 \
+        -DDEVELOPER_MODE="${DEVELOPER_MODE:-ON}" \
         -DCMAKE_C_COMPILER_LAUNCHER="$ROOT/scripts/cl-launcher.sh" \
         -DCMAKE_CXX_COMPILER_LAUNCHER="$ROOT/scripts/cl-launcher.sh" \
         "-DCMAKE_C_FLAGS_RELWITHDEBINFO=/Z7 /O2 /Ob1 /DNDEBUG" \

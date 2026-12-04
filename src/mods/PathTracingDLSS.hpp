@@ -51,6 +51,8 @@ private:
     void on_stage_evaluate(sdk::renderer::RenderContext* context, sdk::renderer::layer::Scene* scene, const ptdlss::StageInputs& inputs);
     // The camera data Streamline wants with every frame. Sizes and motion scale are in render pixels.
     std::optional<sl::Constants> make_constants(sdk::renderer::layer::Scene* scene, uint32_t width, uint32_t height, Vector2f motion_scale, Vector2f jitter, bool reset);
+    // Takes path tracing fireflies out of the scene image before the engine's post effects (see Upscaler).
+    void remove_fireflies(sdk::renderer::layer::Scene* scene, sdk::renderer::RenderContext* context);
     // A tiny engine texture in the format of `like`, for CmdListHook markers.
     sdk::renderer::Texture* get_placeholder(size_t slot, sdk::renderer::Texture* like);
 
@@ -69,6 +71,7 @@ private:
     bool m_upscaling_active{};
     std::atomic<uint32_t> m_output_height{};
     std::atomic<float> m_render_scale{1.0f};
+    uint32_t m_display_size_frames{}; // in a row at display size while a lower one is asked for, see on_stage_evaluate
     uint32_t m_jitter_index{};
     Vector2f m_jitter{};                      // this frame's image offset in render pixels
     std::optional<Matrix4x4f> m_previous_view{};
@@ -78,6 +81,7 @@ private:
     std::atomic<float> m_lens_focus{};
     std::atomic<float> m_lens_f_number{};
     std::atomic<float> m_lens_sensor{};
+    uint64_t m_fireflies_frame{}; // the last frame remove_fireflies worked on
 
     ptdlss::Upscaler m_upscaler{};
     ptdlss::PathTracing m_path_tracing{};
@@ -88,7 +92,7 @@ private:
         sdk::renderer::Texture* texture{};
         uint32_t format{};
     };
-    std::array<Placeholder, 11> m_placeholders{};
+    std::array<Placeholder, 13> m_placeholders{};
     ptdlss::FrameGenInputs m_frame_gen_inputs{};
     bool m_frame_generation_active{};
     std::chrono::steady_clock::time_point m_last_frame_time{};
@@ -147,6 +151,7 @@ private:
     const ModToggle::Ptr m_dev_open_menu{ModToggle::create(generate_name("DevOpenMenu"), false)};
     const ModToggle::Ptr m_dev_log_gui{ModToggle::create(generate_name("DevLogGui"), false)};
     const ModToggle::Ptr m_dev_log_motion{ModToggle::create(generate_name("DevLogMotion"), false)};
+    const ModToggle::Ptr m_dev_keep_fireflies{ModToggle::create(generate_name("DevKeepFireflies"), false)};
     const ModSlider::Ptr m_dev_motion_scale_x{ModSlider::create(generate_name("DevMotionScaleX"), -4.0f, 4.0f, 1.0f)};
     const ModSlider::Ptr m_dev_motion_scale_y{ModSlider::create(generate_name("DevMotionScaleY"), -4.0f, 4.0f, 1.0f)};
     const ModSlider::Ptr m_dev_jitter_scale_x{ModSlider::create(generate_name("DevJitterScaleX"), -4.0f, 4.0f, 1.0f)};
@@ -188,6 +193,7 @@ private:
         *m_dev_open_menu,
         *m_dev_log_gui,
         *m_dev_log_motion,
+        *m_dev_keep_fireflies,
         *m_dev_motion_scale_x,
         *m_dev_motion_scale_y,
         *m_dev_jitter_scale_x,

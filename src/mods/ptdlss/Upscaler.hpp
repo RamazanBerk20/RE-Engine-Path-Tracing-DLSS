@@ -24,6 +24,7 @@ struct UpscaleFrame {
 
     uint32_t render_width{};
     uint32_t render_height{};
+    bool restore_fireflies{}; // remove_fireflies ran this frame: DLSS gets back what it took out
 
     sl::FrameToken* token{}; // the game frame this belongs to
     sl::Constants constants{};
@@ -59,10 +60,18 @@ public:
     // Records DLSS on the list and copies the result into frame.output.
     void evaluate(ID3D12GraphicsCommandList* list, const UpscaleFrame& frame);
 
+    // Takes path tracing fireflies out of image before the engine's post effects see it, and keeps them for the
+    // frame's evaluate() (shaders/firefly.hlsl). image (render size) and motion are in COPY_SOURCE and left there.
+    void remove_fireflies(ID3D12GraphicsCommandList* list, ID3D12Resource* image, ID3D12Resource* motion);
+
 private:
     template <typename T> using ComPtr = Microsoft::WRL::ComPtr<T>;
 
     bool ensure_output(ID3D12GraphicsCommandList* list, ID3D12Resource* like);
+    // A texture of ours with the size of `like` and the given format, in UNORDERED_ACCESS; made again when they change.
+    bool ensure_texture(ID3D12GraphicsCommandList* list, ComPtr<ID3D12Resource>& texture, const D3D12_RESOURCE_DESC& like, DXGI_FORMAT format);
+    // No light kept for evaluate() to put back.
+    void drop_firefly_light();
     // The image that goes back to the engine: DLSS's, sharpened and with depth of field when asked for. Left in
     // COPY_SOURCE.
     ID3D12Resource* finish(ID3D12GraphicsCommandList* list, const UpscaleFrame& frame);
@@ -71,6 +80,9 @@ private:
     std::mutex m_mutex{};
     ComPtr<ID3D12Resource> m_output{}; // DLSS writes here: it needs a UAV, which the engine's target may not allow
     ComPtr<ID3D12Resource> m_sharpened{}; // same size and format, created with m_output: where the passes after DLSS write
+    ComPtr<ID3D12Resource> m_fireflies{}; // the image without them; its own texture may not allow a UAV
+    ComPtr<ID3D12Resource> m_firefly_light{}; // what remove_fireflies took out, until evaluate() puts it back
+    ComPtr<ID3D12Resource> m_restored{};      // the color input with it back
 
     // Material guides for Ray Reconstruction at render size, in UNORDERED_ACCESS between uses.
     bool ensure_guides(ID3D12GraphicsCommandList* list, uint32_t width, uint32_t height);

@@ -36,6 +36,8 @@ enum class Algorithm : uint32_t { None = 0, DLSS = 1, DLAA = 2, FSR1 = 3, FSR2 =
 std::unique_ptr<FunctionHook> g_execute_hook{};
 OnEvaluate g_on_evaluate{};
 std::atomic<bool> g_enabled{};
+std::atomic<float> g_scale{1.0f};
+uint32_t g_display_size_frames{};
 
 // FSR 2's per-frame evaluation. `index` says which of the two ping-pong images holds the scene and is flipped
 // when the display size image has been written to the other.
@@ -81,6 +83,15 @@ uint64_t execute_hook(void* upscaler, sdk::renderer::layer::Scene* scene, sdk::r
         return original(upscaler, scene, context, index);
     }
 
+    // The frame or so the engine still renders at display size after the stage comes on goes to FSR 2: DLSS shown
+    // it makes a feature for display size that Streamline remakes a frame later, which froze the game (see
+    // PathTracingDLSS::on_stage_evaluate). A size that never comes down gets DLSS after a second or so.
+    if (g_scale > 0.9f || inputs.width < inputs.output->get_desc()->width) {
+        g_display_size_frames = 0;
+    } else if (++g_display_size_frames < 60) {
+        return original(upscaler, scene, context, index);
+    }
+
     // Before its passes the original switches the engine's scene constants to the display size, which
     // everything after the upscale depends on. With its own readiness check failing it does only that.
     auto& upscale_state = *(int32_t*)at(UPSCALE_STATE);
@@ -113,6 +124,7 @@ public:
         const auto context = sdk::get_thread_context(); // the methods are static
 
         g_enabled = enabled;
+        g_scale = scale;
 
         if (enabled) {
             // The engine's FSR 2 quality levels: 0 is display size, then 0.667, 0.588, 0.5 and 0.333.

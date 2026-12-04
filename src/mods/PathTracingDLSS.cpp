@@ -289,10 +289,43 @@ bool PathTracingDLSS::on_pre_post_effect_layer_draw(sdk::renderer::layer::PostEf
     const auto scene = (sdk::renderer::layer::Scene*)layer->get_parent();
 
     if (m_upscaling_active && scene != nullptr && scene->get_camera() == sdk::get_primary_camera()) {
+        // Where the engine's bloom comes before DLSS it would spread a firefly into a glowing square.
+        if (m_path_tracing.is_active() && !m_stage->post_effects_after() && !m_dev_keep_fireflies->value()) {
+            remove_fireflies(scene, (sdk::renderer::RenderContext*)render_context);
+        }
+
         return m_stage->on_pre_post_effects(scene, (sdk::renderer::RenderContext*)render_context);
     }
 
     return true;
+}
+
+void PathTracingDLSS::remove_fireflies(sdk::renderer::layer::Scene* scene, sdk::renderer::RenderContext* context) {
+    const auto texture = [](sdk::renderer::TargetState* state) -> sdk::renderer::Texture* {
+        const auto rtv = state != nullptr ? state->get_rtv(0) : nullptr;
+        return rtv != nullptr ? rtv->get_texture_d3d12().get() : nullptr;
+    };
+    const auto native = [](sdk::renderer::Texture* texture) -> ID3D12Resource* {
+        const auto container = texture != nullptr ? texture->get_d3d12_resource_container() : nullptr;
+        return container != nullptr ? container->get_native_resource() : nullptr;
+    };
+
+    const auto image = texture(scene->get_hdr_target());
+    const auto motion = texture(scene->get_motion_vectors_state());
+    const auto image_placeholder = image != nullptr ? get_placeholder(11, image) : nullptr;
+    const auto motion_placeholder = motion != nullptr ? get_placeholder(12, motion) : nullptr;
+
+    if (native(image) == nullptr || native(motion) == nullptr || native(image_placeholder) == nullptr || native(motion_placeholder) == nullptr) {
+        return;
+    }
+
+    // Each "copy" makes the engine put its texture into a known state; none of them is really performed.
+    context->copy_texture(motion_placeholder, motion);
+    ptdlss::CmdListHook::push({m_frame_index, native(motion_placeholder), native(motion)});
+    context->copy_texture(image_placeholder, image);
+    ptdlss::CmdListHook::push({m_frame_index, native(image_placeholder), native(image),
+        [this, image = native(image), motion = native(motion)](ID3D12GraphicsCommandList* list) { m_upscaler.remove_fireflies(list, image, motion); }});
+    m_fireflies_frame = m_frame_index;
 }
 
 std::optional<sl::Constants> PathTracingDLSS::make_constants(sdk::renderer::layer::Scene* scene, uint32_t width, uint32_t height, Vector2f motion_scale, Vector2f jitter, bool reset) {
@@ -726,6 +759,16 @@ void PathTracingDLSS::on_stage_evaluate(sdk::renderer::RenderContext* context, s
         return;
     }
 
+    // When upscaling comes on (Ray Reconstruction with Path Tracing, say) the engine renders a few more frames at
+    // display size. DLSS shown them makes a feature for display size that Streamline replaces three frames later,
+    // and replacing a feature that new froze RE7 for good. Those frames need no upscaling: the engine's own image
+    // stays. A game that never lowers its size still gets DLSS after a second or so.
+    if (!in_place || m_render_scale > 0.99f) {
+        m_display_size_frames = 0;
+    } else if (++m_display_size_frames < 60) {
+        return;
+    }
+
     ptdlss::UpscaleFrame frame{};
     frame.token = ptdlss::streamline::frame();
     frame.color = resources[0];
@@ -735,6 +778,7 @@ void PathTracingDLSS::on_stage_evaluate(sdk::renderer::RenderContext* context, s
     frame.output = resources[4];
     frame.render_width = inputs.width;
     frame.render_height = inputs.height;
+    frame.restore_fireflies = m_fireflies_frame == m_frame_index;
 
     // The mode follows the resolution the engine really rendered this frame at, which lags a setting change.
     const auto ratio = (float)inputs.height / (float)output_desc->height;

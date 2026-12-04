@@ -35,6 +35,32 @@
   the offset (`ptdlss/Re4Stage.cpp`); flicker with Super Resolution went from 48% of the picture to 3%, with Path
   Tracing from 39% to 1% (`test/shake.py`, `test/flicker.py`).
 - RE2/RE3 inventory backdrop covers the screen at 16:10 (RE3's stopped 4% short on the right).
+- Turning Path Tracing on no longer freezes RE7 for good (seen by the owner on a clean install, reproduced here
+  once in two switches). Not a shader compile: the engine compiles nothing when the tracer's mode changes (every
+  pipeline creation was logged), and the GPU sat idle while all threads waited on a fence. Ray Reconstruction was
+  made at display size on the first frames, while the engine still rendered there, and Streamline remade it
+  smaller three frames later. Those frames now keep the engine's image (`PathTracingDLSS::on_stage_evaluate`);
+  the feature is made once. 10 switches in a row each in RE7 (`test/toggle_pt.sh`), no black frame recorded;
+  6 each in RE2, RE3 and RE Village with that build. RE4's display size frame is not in place, so it still froze
+  in round 6; its own fix sends that frame to FSR 2 (`ptdlss/Re4Stage.cpp`, uncommitted): 10 of 10 switches,
+  1 feature, no recreation. One dimmer frame right after the switch is the path tracer's first frame (owner: fine).
+  With the final build (RE4 fix and RE Village firefly pass): 10 of 10 switches each in RE2, RE3, RE4 and RE7,
+  1 feature, no recreation, no crash; RE Village 4 of 4.
+  NVIDIA's "[vkrt] Analysis" thread spinning at 100% of one core during the owner's freeze is the driver's,
+  not a compile of the game's.
+- RE Village with Path Tracing and Super Resolution below DLAA: no more glowing squares that flash for a frame
+  ("rain drops on the lens", the owner's video; on a wine bottle in Mia's house, every 128 frames). A firefly of
+  the tracer went through the game's bloom, which runs before DLSS there, and its lens dirt. The mod takes such
+  pixels out before the post effects and puts them back for Ray Reconstruction (`shaders/firefly.hlsl`,
+  `shaders/restore.hlsl`), so brightness stays (98-99% in every part of the picture; the rest is bloom that came
+  off the fireflies). Recorded with a still camera (`test/spots.py`): 7-8 spots in 500 frames without, 0 in 1460
+  frames with; `PathTracingDLSS_DevKeepFireflies=true` turns the pass off for comparisons. Clamping alone, without
+  putting the light back, took up to 85% of the walls' light: the tracer lights a room by rare bright samples.
+  DLAA had no spots before either (Ray Reconstruction runs before the bloom there).
+- 2026-12-04: release build clean-installed in all five games (mod files, configs, logs, `shader.cache2`/
+  `shader.cache`, `vkd3d-proton.cache*`, `~/.cache/nvidia/GLCache` removed; natives/, .pak and Fluffy files left)
+  and not started since, for the owner's test from scratch. The game scripts press keys in the focused window:
+  only while the owner is away from the PC.
 
 ## Open
 - RE4 objects popping in and out: NOT fixed, on the owner's decision. Cause: the engine's CS_InstancingCompaction
@@ -55,11 +81,15 @@
   `features.sh <game>` steps through every feature and leaves screenshots in `$PTDLSS_OUT`.
 - Options while the game runs: `key=value` lines in `<game>/reframework/ptdlss_cmd.txt`.
   Dev extras: `PathTracingDLSS_RunLua=<file>`, `PathTracingDLSS_RecordFrames=<n>` (512x288 raw frames, see
-  `pops.py`, `flicker.py` and `shake.py`), `PathTracingDLSS_DevGuideView=<1..16>`, `PathTracingDLSS_DevLogGui=true`,
+  `pops.py`, `flicker.py`, `shake.py` and `spots.py`), `PathTracingDLSS_DevGuideView=<1..16>`, `PathTracingDLSS_DevLogGui=true`,
   `PathTracingDLSS_RunLua=<file in reframework/>` (`lua/camset.lua`, `lua/typedump.lua`), and every `Graphics_*` option.
 - Tests change the saved settings (REFramework saves on exit, command file values included): copy the game's
   config to `config-backup/` first and back afterwards.
 - After changing a shader: `scripts/compile-shaders.sh`.
+- Release build (no developer tools, what users get):
+  `BUILD_DIR="$PWD/cmake-build-release" BUILD_TYPE=Release DEVELOPER_MODE=OFF scripts/build-linux.sh`.
+- A frozen game: `winedbg --command "bt all" <pid>` with the game's Proton (`files/bin/wine`, WINEPREFIX set to
+  its `compatdata/<appid>/pfx`) prints every thread's stack.
 - Always close the game afterwards: `scripts/game.sh stop <game>`.
 
 ## RE7 texture pack

@@ -5,7 +5,9 @@
 #include "ComputePass.hpp"
 #include "Upscaler.hpp"
 #include "shaders/dof.inc"
+#include "shaders/firefly.inc"
 #include "shaders/guides.inc"
+#include "shaders/restore.inc"
 #include "shaders/sharpen.inc"
 #include "shaders/show.inc"
 
@@ -14,6 +16,8 @@ namespace {
 ComputePass g_sharpen{g_sharpen_shader};
 ComputePass g_dof{g_dof_shader};
 ComputePass g_guides{g_guides_shader};
+ComputePass g_firefly{g_firefly_shader};
+ComputePass g_restore{g_restore_shader};
 #ifdef DEVELOPER
 ComputePass g_show{g_show_shader};
 #endif
@@ -286,8 +290,29 @@ void Upscaler::evaluate(ID3D12GraphicsCommandList* list, const UpscaleFrame& fra
     const sl::Extent render_extent{0, 0, frame.render_width, frame.render_height};
     const sl::Extent output_extent{0, 0, frame.options.outputWidth, frame.options.outputHeight};
 
-    sl::Resource color{sl::ResourceType::eTex2d, frame.color, nullptr, nullptr,
-        (uint32_t)(frame.color == frame.output ? D3D12_RESOURCE_STATE_COPY_DEST : D3D12_RESOURCE_STATE_COPY_SOURCE)};
+    auto color_texture = frame.color;
+    auto color_state = frame.color == frame.output ? D3D12_RESOURCE_STATE_COPY_DEST : D3D12_RESOURCE_STATE_COPY_SOURCE;
+
+    // The light remove_fireflies took out for the engine's post effects goes back in for DLSS.
+    if (frame.restore_fireflies && m_firefly_light != nullptr) {
+        const auto desc = frame.color->GetDesc();
+        const auto light = m_firefly_light->GetDesc();
+
+        if (light.Width == desc.Width && light.Height == desc.Height && ensure_texture(list, m_restored, desc, desc.Format)) {
+            transition(list, frame.color, color_state, SHADER_RESOURCE);
+            transition(list, m_firefly_light.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, SHADER_RESOURCE);
+            const auto done = g_restore.dispatch(list, {{frame.color}, {m_firefly_light.Get()}}, {m_restored.Get()}, {}, (uint32_t)desc.Width, desc.Height);
+            transition(list, m_firefly_light.Get(), SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            transition(list, frame.color, SHADER_RESOURCE, color_state);
+
+            if (done) {
+                color_texture = m_restored.Get();
+                color_state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+            }
+        }
+    }
+
+    sl::Resource color{sl::ResourceType::eTex2d, color_texture, nullptr, nullptr, (uint32_t)color_state};
     sl::Resource depth{sl::ResourceType::eTex2d, frame.depth, nullptr, nullptr, D3D12_RESOURCE_STATE_COPY_SOURCE};
     sl::Resource motion{sl::ResourceType::eTex2d, frame.motion, nullptr, nullptr, D3D12_RESOURCE_STATE_COPY_SOURCE};
     sl::Resource exposure{sl::ResourceType::eTex2d, frame.exposure, nullptr, nullptr, D3D12_RESOURCE_STATE_COPY_SOURCE};
@@ -418,5 +443,92 @@ ID3D12Resource* Upscaler::finish(ID3D12GraphicsCommandList* list, const UpscaleF
 
     transition(list, source, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
     return source;
+}
+
+bool Upscaler::ensure_texture(ID3D12GraphicsCommandList* list, ComPtr<ID3D12Resource>& texture, const D3D12_RESOURCE_DESC& like, DXGI_FORMAT format) {
+    if (texture != nullptr) {
+        const auto current = texture->GetDesc();
+
+        if (current.Width == like.Width && current.Height == like.Height && current.Format == format) {
+            return true;
+        }
+
+        // Same reason as for the output: earlier frames may still be using the old one.
+        m_retired.emplace_back(std::move(texture), RETIRE_FRAMES);
+    }
+
+    ComPtr<ID3D12Device> device{};
+    list->GetDevice(IID_PPV_ARGS(&device));
+
+    auto desc = like;
+    desc.Format = format;
+    desc.MipLevels = 1;
+    desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    desc.Alignment = 0;
+
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+
+    if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(texture.ReleaseAndGetAddressOf())))) {
+        spdlog::error("[Upscaler] Failed to create a {}x{} texture (format {})", desc.Width, desc.Height, (uint32_t)format);
+        texture.Reset();
+        return false;
+    }
+
+    return true;
+}
+
+void Upscaler::drop_firefly_light() {
+    // Same reason as for the output: earlier frames may still be using it.
+    if (m_firefly_light != nullptr) {
+        m_retired.emplace_back(std::move(m_firefly_light), RETIRE_FRAMES);
+    }
+}
+
+void Upscaler::remove_fireflies(ID3D12GraphicsCommandList* list, ID3D12Resource* image, ID3D12Resource* motion) {
+    std::scoped_lock _{m_mutex};
+    const auto desc = image->GetDesc();
+
+    // The copy back needs a texture just like the image, which a typeless one or one with mip maps is not. Without
+    // m_firefly_light, evaluate() puts nothing back.
+    if (desc.MipLevels != 1 || desc.DepthOrArraySize != 1 || desc.SampleDesc.Count != 1 ||
+        (desc.Format != DXGI_FORMAT_R11G11B10_FLOAT && desc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT) ||
+        !ensure_texture(list, m_fireflies, desc, desc.Format) || !ensure_texture(list, m_firefly_light, desc, DXGI_FORMAT_R16G16B16A16_FLOAT)) {
+        drop_firefly_light();
+        return;
+    }
+
+    // Last frame's result tells a firefly from a small light. Before there is one the image stands in for it,
+    // which leaves the image as it is.
+    const auto history = m_output != nullptr ? m_output.Get() : image;
+    const auto motion_format = motion->GetDesc().Format == DXGI_FORMAT_R16G16_TYPELESS ? DXGI_FORMAT_R16G16_FLOAT : DXGI_FORMAT_UNKNOWN;
+
+    transition(list, image, D3D12_RESOURCE_STATE_COPY_SOURCE, SHADER_RESOURCE);
+    transition(list, motion, D3D12_RESOURCE_STATE_COPY_SOURCE, SHADER_RESOURCE);
+
+    if (history != image) {
+        transition(list, history, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, SHADER_RESOURCE);
+    }
+
+    const auto done = g_firefly.dispatch(list, {{image}, {motion, motion_format}, {history}}, {m_fireflies.Get(), m_firefly_light.Get()}, {},
+        (uint32_t)desc.Width, desc.Height);
+
+    if (history != image) {
+        transition(list, history, SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    }
+
+    transition(list, motion, SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
+
+    if (!done) {
+        transition(list, image, SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        drop_firefly_light();
+        return;
+    }
+
+    transition(list, image, SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+    transition(list, m_fireflies.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    list->CopyResource(image, m_fireflies.Get());
+    transition(list, m_fireflies.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    transition(list, image, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
 }
 } // namespace ptdlss
