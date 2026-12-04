@@ -57,6 +57,13 @@
   frames with; `PathTracingDLSS_DevKeepFireflies=true` turns the pass off for comparisons. Clamping alone, without
   putting the light back, took up to 85% of the walls' light: the tracer lights a room by rare bright samples.
   DLAA had no spots before either (Ray Reconstruction runs before the bloom there).
+- JoHien's Graphics Enhancement scripts run alongside in RE2 and RE7 (owner's setup). The only setting both
+  write is RE2's motion blur (RenderConfig MotionBlurEnable). With Path Tracing off they cost a lot, with it on
+  nothing measurable, which is why the owner saw more fps with Path Tracing on (still camera, 1280x800 render):
+  RE7 100 fps off / 124 on; off with his RT quality and roughness at STANDARD instead of HIGHEST 117, with 2048
+  shadows instead of 4096 118, with small object culling 104. RE2 112 off / 115 on, 145 off at STANDARD; RE2
+  reads 2048 back when his script sets 4096. Not drawing shadow maps gains only 2%: the 4096 cost is in the
+  passes that read them, which path tracing replaces. Path Tracing on at STANDARD: unchanged.
 - 2026-12-04: release build clean-installed in all five games (mod files, configs, logs, `shader.cache2`/
   `shader.cache`, `vkd3d-proton.cache*`, `~/.cache/nvidia/GLCache` removed; natives/, .pak and Fluffy files left)
   and not started since, for the owner's test from scratch. The game scripts press keys in the focused window:
@@ -82,7 +89,9 @@
 - Options while the game runs: `key=value` lines in `<game>/reframework/ptdlss_cmd.txt`.
   Dev extras: `PathTracingDLSS_RunLua=<file>`, `PathTracingDLSS_RecordFrames=<n>` (512x288 raw frames, see
   `pops.py`, `flicker.py`, `shake.py` and `spots.py`), `PathTracingDLSS_DevGuideView=<1..16>`, `PathTracingDLSS_DevLogGui=true`,
-  `PathTracingDLSS_RunLua=<file in reframework/>` (`lua/camset.lua`, `lua/typedump.lua`), and every `Graphics_*` option.
+  `PathTracingDLSS_RunLua=<file in reframework/>` (`lua/camset.lua`, `lua/typedump.lua`, `lua/fps.lua` logs the
+  frame rate, `lua/rtshadows.lua`), `PathTracingDLSS_ResetScripts=true` (reloads other mods' scripts after their
+  settings file was edited), and every `Graphics_*` option.
 - Tests change the saved settings (REFramework saves on exit, command file values included): copy the game's
   config to `config-backup/` first and back afterwards.
 - After changing a shader: `scripts/compile-shaders.sh`.

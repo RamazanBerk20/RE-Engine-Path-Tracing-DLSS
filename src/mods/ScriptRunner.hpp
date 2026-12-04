@@ -383,6 +383,9 @@ public:
         return m_main_state;
     }
 
+    // Resets the ScriptState and runs autorun scripts again.
+    void reset_scripts();
+
     // Runs fn(main state, possibly null) while holding the lock reset_scripts() takes, so the main state can't be
     // destroyed or replaced meanwhile.
     template <typename F>
@@ -520,8 +523,5 @@ private:
         *m_gc_major_multiplier,
         *m_open_debug_console_at_startup
     };
-
-    // Resets the ScriptState and runs autorun scripts again.
-    void reset_scripts();
 };
 

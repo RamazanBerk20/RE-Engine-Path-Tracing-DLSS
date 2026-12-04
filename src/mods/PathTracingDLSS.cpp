@@ -948,6 +948,11 @@ void PathTracingDLSS::poll_command_file() {
         find_in_type_db(*needle);
     }
 
+    // REFramework's "Reset scripts" button: other mods' scripts read their settings files only when they start.
+    if (commands.get<bool>("PathTracingDLSS_ResetScripts").value_or(false)) {
+        ScriptRunner::get()->reset_scripts();
+    }
+
     // A Lua file next to the command file, for poking at the engine while the game runs.
     if (const auto frames = commands.get("PathTracingDLSS_RecordFrames"); frames.has_value()) {
         m_frame_recorder.start((uint32_t)std::clamp(std::atoi(frames->c_str()), 1, 6000), REFramework::get_persistent_dir("reframework") / "frames.raw");
