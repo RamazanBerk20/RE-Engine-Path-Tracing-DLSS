@@ -1,5 +1,7 @@
 #pragma once
 
+#include <chrono>
+#include <filesystem>
 #include <functional>
 
 #include <d3d12.h>
@@ -40,5 +42,9 @@ public:
     // One side of every marker must be a placeholder. When the same copy is pending for several frames the
     // oldest is matched, and markers left over from frames before it are dropped.
     static void push(Marker marker);
+
+    // Dev tool: for `duration`, writes every dispatch, texture barrier, copy and debug event the engine records to
+    // `file`, one line each, to find the engine's own passes and the textures they write.
+    static void trace(std::filesystem::path file, std::chrono::milliseconds duration);
 };
 } // namespace ptdlss

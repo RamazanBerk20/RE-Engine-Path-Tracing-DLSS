@@ -19,6 +19,7 @@
 #include <sl_helpers.h>
 
 #include "REFramework.hpp"
+#include "ShaderSwap.hpp"
 #include "Streamline.hpp"
 
 namespace ptdlss::streamline {
@@ -323,7 +324,14 @@ HRESULT WINAPI create_device_hook(IUnknown* adapter, D3D_FEATURE_LEVEL level, RE
 
     Microsoft::WRL::ComPtr<ID3D12Device> native{};
 
-    if (FAILED(((IUnknown*)*device)->QueryInterface(IID_PPV_ARGS(&native))) || !init() || !attach(native.Get())) {
+    if (FAILED(((IUnknown*)*device)->QueryInterface(IID_PPV_ARGS(&native)))) {
+        return result;
+    }
+
+    // Before Streamline wraps the device, which may keep the device's own function pointers from that moment.
+    shader_swap::install(native.Get());
+
+    if (!init() || !attach(native.Get())) {
         return result;
     }
 

@@ -33,6 +33,9 @@ case "$1" in
     # Streamline and the DLSS models (scripts/fetch-streamline.sh); only copied when changed.
     mkdir -p "$GAME/reframework/streamline"
     cp -u "$ROOT"/dependencies/streamline/bin/*.dll "$GAME/reframework/streamline/" || exit 1
+    # The DirectX Shader Compiler (redistributable, from the Windows SDK), to patch the path tracing shaders.
+    mkdir -p "$GAME/reframework/dxc"
+    cp -u "${MSVC_ROOT:-/opt/msvc}/Windows Kits/10/Redist/D3D/x64/"{dxcompiler,dxil}.dll "$GAME/reframework/dxc/" || exit 1
     # Wine loads its builtin dinput8 unless told otherwise.
     if ! grep -q '^"\*\?dinput8"="native' "$PFX/user.reg"; then
       python3 -I - "$PFX/user.reg" <<'EOF'

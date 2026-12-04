@@ -12,6 +12,7 @@
 
 #include "REFramework.hpp"
 #include "ptdlss/CmdListHook.hpp"
+#include "ptdlss/ShaderSwap.hpp"
 #include "ScriptRunner.hpp"
 #include "Graphics.hpp"
 #include "PathTracingDLSS.hpp"
@@ -243,6 +244,10 @@ void PathTracingDLSS::on_scene_layer_update(sdk::renderer::layer::Scene* scene, 
 
     // Offset of the image in render pixels, x to the right and y down.
     m_jitter = {halton(index, 2) - 0.5f, halton(index, 3) - 0.5f};
+
+    if (m_dev_no_jitter->value()) {
+        m_jitter = {}; // dev: tells sub-pixel aliasing apart from noise
+    }
 
     float size[4]{};
     static const auto get_size = sdk::find_method_definition("via.render.layer.Scene", "get_Size");
@@ -528,6 +533,7 @@ void PathTracingDLSS::on_pre_application_entry(void* entry, const char* name, si
         }
 
         m_path_tracing.update({m_pt_enabled->value(), m_pt_samples->value(), m_pt_bounces->value()});
+        ptdlss::shader_swap::set_path_tracing(m_path_tracing.is_active() && !m_dev_original_tracer->value());
         update_upscaling();
         update_game_settings();
         update_latency();
@@ -948,6 +954,10 @@ void PathTracingDLSS::poll_command_file() {
         find_in_type_db(*needle);
     }
 
+    if (const auto ms = commands.get("PathTracingDLSS_TraceCommands"); ms.has_value()) {
+        ptdlss::CmdListHook::trace(REFramework::get_persistent_dir("reframework") / "cmdtrace.txt", std::chrono::milliseconds{std::clamp(std::atoi(ms->c_str()), 1, 1000)});
+    }
+
     // REFramework's "Reset scripts" button: other mods' scripts read their settings files only when they start.
     if (commands.get<bool>("PathTracingDLSS_ResetScripts").value_or(false)) {
         ScriptRunner::get()->reset_scripts();
@@ -955,7 +965,16 @@ void PathTracingDLSS::poll_command_file() {
 
     // A Lua file next to the command file, for poking at the engine while the game runs.
     if (const auto frames = commands.get("PathTracingDLSS_RecordFrames"); frames.has_value()) {
-        m_frame_recorder.start((uint32_t)std::clamp(std::atoi(frames->c_str()), 1, 6000), REFramework::get_persistent_dir("reframework") / "frames.raw");
+        // PathTracingDLSS_RecordAt=<x>,<y>: a full size window with that top left corner instead of the whole frame.
+        std::optional<std::array<uint32_t, 2>> crop{};
+
+        if (const auto at = commands.get("PathTracingDLSS_RecordAt"); at.has_value()) {
+            if (uint32_t x{}, y{}; sscanf_s(at->c_str(), "%u,%u", &x, &y) == 2) {
+                crop = std::array{x, y};
+            }
+        }
+
+        m_frame_recorder.start((uint32_t)std::clamp(std::atoi(frames->c_str()), 1, 6000), REFramework::get_persistent_dir("reframework") / "frames.raw", crop);
     }
 
     if (const auto script = commands.get("PathTracingDLSS_RunLua"); script.has_value()) {

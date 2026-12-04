@@ -152,6 +152,8 @@ private:
     const ModToggle::Ptr m_dev_log_gui{ModToggle::create(generate_name("DevLogGui"), false)};
     const ModToggle::Ptr m_dev_log_motion{ModToggle::create(generate_name("DevLogMotion"), false)};
     const ModToggle::Ptr m_dev_keep_fireflies{ModToggle::create(generate_name("DevKeepFireflies"), false)};
+    const ModToggle::Ptr m_dev_original_tracer{ModToggle::create(generate_name("DevOriginalTracer"), false)};
+    const ModToggle::Ptr m_dev_no_jitter{ModToggle::create(generate_name("DevNoJitter"), false)};
     const ModSlider::Ptr m_dev_motion_scale_x{ModSlider::create(generate_name("DevMotionScaleX"), -4.0f, 4.0f, 1.0f)};
     const ModSlider::Ptr m_dev_motion_scale_y{ModSlider::create(generate_name("DevMotionScaleY"), -4.0f, 4.0f, 1.0f)};
     const ModSlider::Ptr m_dev_jitter_scale_x{ModSlider::create(generate_name("DevJitterScaleX"), -4.0f, 4.0f, 1.0f)};
@@ -194,6 +196,8 @@ private:
         *m_dev_log_gui,
         *m_dev_log_motion,
         *m_dev_keep_fireflies,
+        *m_dev_original_tracer,
+        *m_dev_no_jitter,
         *m_dev_motion_scale_x,
         *m_dev_motion_scale_y,
         *m_dev_jitter_scale_x,

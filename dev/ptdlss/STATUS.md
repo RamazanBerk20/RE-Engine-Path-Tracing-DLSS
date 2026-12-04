@@ -1,4 +1,4 @@
-# Where the work stands (2026-12-03, evening)
+# Where the work stands (2026-12-04, evening)
 
 ## Seen working in the running game
 - DLSS Super Resolution, all quality modes, sharpness: RE2, RE3, RE4, RE7, RE Village.
@@ -66,10 +66,32 @@
   passes that read them, which path tracing replaces. Path Tracing on at STANDARD: unchanged.
 - 2026-12-04: release build clean-installed in all five games (mod files, configs, logs, `shader.cache2`/
   `shader.cache`, `vkd3d-proton.cache*`, `~/.cache/nvidia/GLCache` removed; natives/, .pak and Fluffy files left)
-  and not started since, for the owner's test from scratch. The game scripts press keys in the focused window:
-  only while the owner is away from the PC.
+  and not started since, for the owner's test from scratch. Evening: RE3, RE4 and RE Village were started for the
+  white-dots tests and put back to that state file by file (GLCache cleared again); RE2 and RE7 keep the owner's
+  settings; the new release build (with `reframework/dxc`) is in all five. The game scripts press keys in the
+  focused window: only while the owner is away from the PC.
+
+- White dots with Path Tracing (owner, RE7): fixed in RE7, RE2, RE3, RE4 by patching the game's path tracing
+  shaders at run time (`ptdlss/ShaderPatch.cpp`, `ptdlss/ShaderSwap.cpp`, `notes/re7-pathtracer.md`). The tracer
+  added the emission of a surface a bounce ray hits (a bulb's glass, a fluorescent tube) on top of the light it
+  belongs to, twice; the patch drops it. Patched pipelines are swapped in only while the mod's Path Tracing is on.
+  Measured with a still camera (`test/rounddots.py`, three 512x288 windows of 504 frames each):
+  RE7 boathouse, every sample/bounce setting: 1/1 68 -> 8 dots, 2/1 100 -> 16, 2/2 90-109 -> 9-15, 2/3 123 -> 14,
+  2/7 109 -> 20, 4/2 91 -> 23; light 73-88% of before (77% at 2/2), in line with the game's own lighting (77%).
+  RE3 save room under a ceiling tube: whole frame 26 -> 2 dots, brightness 50.6 -> 28.5 against the game's own 30.3; pipe
+  room 38.5 -> 21.0 against 22.0. RE2 runs the same tracer as RE3 (same bug in its code; its save has no lamp in
+  reach, light unchanged there). RE4 outdoors: light and sky unchanged (39.3 / 40.0), the folded double count is
+  in every bounce variant. Frame rate unchanged or better (RE4 53 -> 59). First start patches 97-106 shaders in the
+  background in about 15 s, cached in `reframework/ptdlss/shaders3` after that. The release build ships the
+  redistributable DirectX Shader Compiler in `reframework/dxc` (dxcompiler.dll, dxil.dll from the Windows SDK).
+  RE Village is left alone: its older tracer adds the emission once (dropping it changed the light by 1-5%), and no
+  dots were found in Mia's house with or without the patch (6 windows, 0 dots).
+  Pictures: `re7_dots_before_after.png` (brightest value of each pixel over 512 frames, before | after),
+  `re3_tube_before_after_game.png` (before | after | the game's own lighting).
 
 ## Open
+- White dots in RE Village (owner): not reproduced in Mia's house (the save). Its tracer does not have the double
+  count; a spot where they show is needed before changing it.
 - RE4 objects popping in and out: NOT fixed, on the owner's decision. Cause: the engine's CS_InstancingCompaction
   compute shader races on newer NVIDIA drivers under Proton (vkd3d-proton issue 3287, fixed there 2026-11-20,
   commit 3f8006a). Proton builds from late November 2026 carry it; proton-cachyos 11.0-20261015 does not.
@@ -88,17 +110,22 @@
   `features.sh <game>` steps through every feature and leaves screenshots in `$PTDLSS_OUT`.
 - Options while the game runs: `key=value` lines in `<game>/reframework/ptdlss_cmd.txt`.
   Dev extras: `PathTracingDLSS_RunLua=<file>`, `PathTracingDLSS_RecordFrames=<n>` (512x288 raw frames, see
-  `pops.py`, `flicker.py`, `shake.py` and `spots.py`), `PathTracingDLSS_DevGuideView=<1..16>`, `PathTracingDLSS_DevLogGui=true`,
+  `pops.py`, `flicker.py`, `shake.py`, `spots.py` and `dots.py`; with `PathTracingDLSS_RecordAt=<x>,<y>` a full
+  size 512x288 window instead of the whole frame), `lua/ertset.lua` (camera ray tracer properties), `PathTracingDLSS_DevGuideView=<1..16>`, `PathTracingDLSS_DevLogGui=true`,
   `PathTracingDLSS_RunLua=<file in reframework/>` (`lua/camset.lua`, `lua/typedump.lua`, `lua/fps.lua` logs the
   frame rate, `lua/rtshadows.lua`), `PathTracingDLSS_ResetScripts=true` (reloads other mods' scripts after their
   settings file was edited), and every `Graphics_*` option.
 - Tests change the saved settings (REFramework saves on exit, command file values included): copy the game's
   config to `config-backup/` first and back afterwards.
-- After changing a shader: `scripts/compile-shaders.sh`.
+- After changing a shader: `scripts/compile-shaders.sh` (it builds the headers from fxc's binary output; fxc's own
+  headers came out damaged under Wine).
+- `PathTracingDLSS_TraceCommands=<ms>` writes every dispatch, texture barrier and copy to `reframework/cmdtrace.txt`.
 - Release build (no developer tools, what users get):
   `BUILD_DIR="$PWD/cmake-build-release" BUILD_TYPE=Release DEVELOPER_MODE=OFF scripts/build-linux.sh`.
 - A frozen game: `winedbg --command "bt all" <pid>` with the game's Proton (`files/bin/wine`, WINEPREFIX set to
   its `compatdata/<appid>/pfx`) prints every thread's stack.
+- Input only through `test/key.sh`, `test/move.sh` (hold keys, turn the camera), `test/pan.sh`: they check with
+  `test/focus.sh` that the game has focus before every key or mouse move and stop otherwise (exit 3).
 - Always close the game afterwards: `scripts/game.sh stop <game>`.
 
 ## RE7 texture pack

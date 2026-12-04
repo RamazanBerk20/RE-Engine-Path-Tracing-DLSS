@@ -22,8 +22,10 @@ void transition(ID3D12GraphicsCommandList* list, ID3D12Resource* resource, D3D12
 }
 } // namespace
 
-void FrameRecorder::start(uint32_t frames, std::filesystem::path file) {
+void FrameRecorder::start(uint32_t frames, std::filesystem::path file, std::optional<std::array<uint32_t, 2>> crop) {
     m_file = std::move(file);
+    m_crop[0] = crop ? (float)(*crop)[0] : -1.0f;
+    m_crop[1] = crop ? (float)(*crop)[1] : -1.0f;
     m_requested = frames;
 }
 
@@ -72,7 +74,7 @@ void FrameRecorder::capture(ID3D12GraphicsCommandList* list, ID3D12Resource* fra
         const auto source = frame->GetDesc();
 
         transition(list, frame, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        g_downsample.dispatch(list, {{frame}}, {m_small.Get()}, {}, WIDTH, HEIGHT);
+        g_downsample.dispatch(list, {{frame}}, {m_small.Get()}, m_crop, WIDTH, HEIGHT);
         transition(list, frame, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
         transition(list, m_small.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
 

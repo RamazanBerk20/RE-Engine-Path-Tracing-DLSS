@@ -5,10 +5,12 @@
 cd "$(dirname "$0")/../../.." || exit 1
 S=${PTDLSS_OUT:-/tmp/ptdlss-shots}; mkdir -p "$S"
 g=$1; G="$(scripts/game.sh dir "$g")"
+. dev/ptdlss/test/focus.sh
 run() { # run <on|off> <count>
+    game_focused || exit 3
     xdotool mousedown 3; sleep 1.5
     # a held button stops registering after about 2 s, so it is pressed again every half second
-    ( for i in $(seq 1 $(( $2 * 60 ))); do xdotool mousemove_relative -- 6 0; [ $(( i % 25 )) = 0 ] && xdotool mouseup 3 mousedown 3; sleep 0.02; done ) &
+    ( for i in $(seq 1 $(( $2 * 60 ))); do [ $(( i % 10 )) = 1 ] && { game_focused || { xdotool mouseup 3; exit 3; }; }; xdotool mousemove_relative -- 6 0; [ $(( i % 25 )) = 0 ] && xdotool mouseup 3 mousedown 3; sleep 0.02; done ) &
     sleep 0.5
     for n in $(seq 1 "$2"); do spectacle -b -n -f -o "$S/${g}_hud_$1$n.png" 2>/dev/null; done
     wait; xdotool mouseup 3; sleep 1
